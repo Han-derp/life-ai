@@ -285,9 +285,10 @@ def record_pomodoro(step_id: int, minutes: int) -> dict:
         if row is None:
             raise NotFoundError("这一步不存在。")
         conn.execute(
-            "UPDATE action_plan_steps SET actual_minutes = actual_minutes + ?, "
+            "UPDATE action_plan_steps SET actual_seconds = actual_seconds + ?, "
+            "actual_minutes = CAST((actual_seconds + ? + 59) / 60 AS INTEGER), "
             "pomodoro_count = pomodoro_count + 1, updated_at = ? WHERE id = ?",
-            (int(minutes), now, step_id),
+            (int(minutes) * 60, int(minutes) * 60, now, step_id),
         )
         return _row(
             conn.execute(

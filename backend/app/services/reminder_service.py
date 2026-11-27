@@ -86,7 +86,7 @@ def list_reminders() -> list[dict]:
             WHERE completion_status = 'pending' AND due_at >= ? AND due_at < ?
             ORDER BY due_at ASC LIMIT ?
             """,
-            (day_start, day_end, _MAX),
+            (max(day_start, now_iso), day_end, _MAX),
         ).fetchall():
             reminders.append(
                 {

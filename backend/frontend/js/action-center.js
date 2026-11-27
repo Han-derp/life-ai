@@ -485,6 +485,8 @@ async function saveDraft(plan, button) {
             fallback_plan: plan.fallback_plan,
             steps: plan.steps,
             blocking_type: plan.blocking_type,
+            assumptions: plan.assumptions ?? [],
+            needs_confirmation: plan.needs_confirmation ?? [],
         });
         showToast("已保存 —— 在下面点「确认」它才算定下来。", 5000);
         const box = el("action-plan-draft");

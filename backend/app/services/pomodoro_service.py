@@ -27,7 +27,7 @@ def _target_label(conn, row) -> str:
 def _row_to_dict(conn, row) -> dict:
     focus, wall = _durations(row, utc_now())
     return {
-        "paused": row["paused_at"] is not None,
+        "paused": row["status"] == "running" and row["paused_at"] is not None,
         "focus_seconds": focus,
         "elapsed_seconds": wall,
         "id": row["id"],

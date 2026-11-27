@@ -62,6 +62,8 @@ class ActionPlanStepOut(BaseModel):
     status: str
     estimated_minutes: int | None = None
     actual_minutes: int = 0
+    actual_seconds: int = 0
+    confirmed_minutes: int | None = None
     started_at: str | None = None
     completed_at: str | None = None
     interruption_count: int = 0

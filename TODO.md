@@ -1368,3 +1368,8 @@ CONTEXT_RECENT_CHAT_BUDGET = int(os.getenv("CONTEXT_RECENT_CHAT_BUDGET", "2000")
 - 设置 API、中文 JSON、访问密码、前端静态契约。
 - OpenAPI 不再注册 AIRI 和 pet 路由。
 - Smoke Test 的预期表补齐 `tag_suggestions`、`action_plans`、`action_plan_steps`。
+
+## 2026-11-26 实码审计后修复（待整合）
+
+基于 74742c5，schema v19 不变。修复确认响应旧快照、当天过期提醒重复、结束番茄仍报暂停、兼容耗时入口秒/分钟不一致，以及前端保存草案漏传 assumptions/needs_confirmation。步骤响应公开 confirmed_minutes 与 actual_seconds。
+原基线 pytest 663 passed；修复后668 passed。另有Node草案载荷行为测试通过。详细范围与未完成项见补丁包 PROJECT_STATUS_VERIFIED_2026-11-26.md。真实模型/浏览器/Windows 尚未验收；状态机回退与开始专注原子联动待后续处理。

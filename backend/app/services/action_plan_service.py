@@ -141,13 +141,8 @@ def confirm_plan(plan_id: int) -> dict:
             "UPDATE action_plans SET status = 'confirmed', updated_at = ? WHERE id = ?",
             (now, plan_id),
         )
-        return _with_steps(
-            _row(
-                conn.execute(
-                    "SELECT * FROM action_plans WHERE id = ?", (plan_id,)
-                ).fetchone()
-            )
-        )
+    # Read executable steps only after the confirmation transaction commits.
+    return get_plan(plan_id)
 
 
 def refresh_plan_status(plan_id: int) -> dict:
