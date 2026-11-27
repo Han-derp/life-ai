@@ -49,6 +49,8 @@ RelationType = Literal[
 ]
 
 JsonScalar = str | int | float | bool | None
+# 仅允许一层字符串列表，避免 details 演变为任意嵌套 JSON 容器。
+JsonDetailValue = JsonScalar | list[str]
 
 
 class ContractModel(BaseModel):
@@ -103,7 +105,7 @@ class EventLifecycle(ContractModel):
 
 
 class EventAttributes(ContractModel):
-    """跨领域通用属性；领域专属数据放在受限的 details 标量字典中。"""
+    """跨领域通用属性；领域专属数据放在受限的 details 字典中。"""
 
     importance: int | None = Field(default=None, ge=0, le=3)
     difficulty: int | None = Field(default=None, ge=0, le=3)
@@ -112,7 +114,9 @@ class EventAttributes(ContractModel):
     priority: int | str | None = None
     source_type: str | None = None
     note: str | None = None
-    details: dict[str, JsonScalar] = Field(default_factory=dict)
+    # details 允许标量或一层 list[str]，以承载 assumptions、
+    # needs_confirmation 等列表字段；禁止任意嵌套对象。
+    details: dict[str, JsonDetailValue] = Field(default_factory=dict)
 
 
 class EntityRelation(ContractModel):
