@@ -1,0 +1,63 @@
+# ============================================================
+# Life AI（分享版）· Git 忽略规则
+# 原则：仓库里只放「代码 / 文档 / 模板」，绝不放「密钥 / 生活数据」。
+# 参考 PROJECT_STATUS.md 记过的那次教训：storage/images/ 与
+# storage/backups/ 曾经漏写，等于把隐私文件推到远端。
+# ============================================================
+
+# ---------- 1. 密钥与本地配置（绝不能入库）----------
+.env
+backend/.env
+.env.local
+*.local
+
+# .env.example 是模板，必须跟着仓库走
+!.env.example
+
+# ---------- 2. 用户数据与备份（隐私，绝不能入库）----------
+# app.db   = 你的全部生活数据（SQLite 单文件）
+# images/  = 聊天里发过的图片
+# backups/ = 设置页导出的备份 ZIP
+backend/storage/
+
+# ---------- 3. Python 虚拟环境 ----------
+backend/.venv/
+.venv/
+venv/
+env/
+
+# ---------- 4. Python 缓存与构建产物 ----------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# ---------- 5. 测试与静态检查缓存 ----------
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# ---------- 6. 运行时产物与数据库残留 ----------
+*.log
+logs/
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ---------- 7. 编辑器 / 操作系统 ----------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 8. 历史遗留：外部代码临时目录 ----------
+_incoming*/

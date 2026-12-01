@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 160" width="880" height="320"
+     font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">
+  <title>糯米 · 猫 · 温柔型（gentle）四态草图</title>
+  <rect width="440" height="160" fill="#fbfafc"/>
+  <g fill="#ffffff" stroke="#ece9f0" stroke-width="1">
+    <rect x="10" y="10" width="100" height="100" rx="10"/>
+    <rect x="115" y="10" width="100" height="100" rx="10"/>
+    <rect x="220" y="10" width="100" height="100" rx="10"/>
+    <rect x="325" y="10" width="100" height="100" rx="10"/>
+  </g>
+
+  <!-- 1. 待机 idle -->
+  <g transform="translate(10,10)">
+    <path d="M70 76 q16 3 14 -12" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M50 45 c-13 0 -19 11 -19 22 v8 h38 v-8 c0 -11 -6 -22 -19 -22z"
+          fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M35 28 l-4 -15 l14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M65 28 l4 -15 l-14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <ellipse cx="50" cy="31" rx="17" ry="14.5" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8"/>
+    <circle cx="43.5" cy="31" r="2" fill="#6b5b52"/>
+    <circle cx="56.5" cy="31" r="2" fill="#6b5b52"/>
+    <circle cx="40" cy="36.5" r="2.6" fill="#f2c4c4" opacity="0.8"/>
+    <circle cx="60" cy="36.5" r="2.6" fill="#f2c4c4" opacity="0.8"/>
+    <path d="M47.5 37 q2.5 2 5 0" fill="none" stroke="#6b5b52" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M31 57 q-5 8 -1 13" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M69 57 q5 8 1 13" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M42 75 v-5 M58 75 v-5" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+
+  <!-- 2. 专注 focus（抱书） -->
+  <g transform="translate(115,10)">
+    <path d="M70 76 q16 3 14 -12" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M50 45 c-13 0 -19 11 -19 22 v8 h38 v-8 c0 -11 -6 -22 -19 -22z"
+          fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M35 28 l-4 -15 l14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M65 28 l4 -15 l-14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <ellipse cx="50" cy="31" rx="17" ry="14.5" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8"/>
+    <circle cx="43.5" cy="32.5" r="2" fill="#6b5b52"/>
+    <circle cx="56.5" cy="32.5" r="2" fill="#6b5b52"/>
+    <circle cx="40" cy="37" r="2.2" fill="#f2c4c4" opacity="0.45"/>
+    <circle cx="60" cy="37" r="2.2" fill="#f2c4c4" opacity="0.45"/>
+    <path d="M47.5 38 h5" fill="none" stroke="#6b5b52" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="35" y="55" width="30" height="17" rx="2.5" fill="#eeebff" stroke="#6b5b52" stroke-width="1.7"/>
+    <path d="M50 56 v15" stroke="#6b5b52" stroke-width="1.1" opacity="0.5"/>
+    <circle cx="37" cy="67" r="3.2" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.5"/>
+    <circle cx="63" cy="67" r="3.2" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.5"/>
+    <path d="M42 75 v-4 M58 75 v-4" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+
+  <!-- 3. 完成 done -->
+  <g transform="translate(220,10)">
+    <path d="M70 76 q16 3 14 -12" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M50 45 c-13 0 -19 11 -19 22 v8 h38 v-8 c0 -11 -6 -22 -19 -22z"
+          fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M35 28 l-4 -15 l14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M65 28 l4 -15 l-14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <ellipse cx="50" cy="31" rx="17" ry="14.5" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8"/>
+    <path d="M40.5 31 q2.5 -3 5 0" fill="none" stroke="#6b5b52" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M54.5 31 q2.5 -3 5 0" fill="none" stroke="#6b5b52" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="40" cy="37" r="2.6" fill="#f2c4c4" opacity="0.9"/>
+    <circle cx="60" cy="37" r="2.6" fill="#f2c4c4" opacity="0.9"/>
+    <path d="M45 36.5 q5 4.5 10 0" fill="none" stroke="#6b5b52" stroke-width="1.5" stroke-linecap="round"/>
+    <path d="M31 56 q-8 -8 -6 -16" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M69 56 q8 -8 6 -16" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M42 75 v-5 M58 75 v-5" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <g stroke="#6c5ce7" stroke-width="1.8" stroke-linecap="round">
+      <path d="M82 12 v8 M78 16 h8"/>
+      <path d="M14 18 v5 M11.5 20.5 h5"/>
+    </g>
+  </g>
+
+  <!-- 4. 休息 rest（抱杯子） -->
+  <g transform="translate(325,10)">
+    <path d="M70 76 q16 3 14 -12" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+    <path d="M50 45 c-13 0 -19 11 -19 22 v8 h38 v-8 c0 -11 -6 -22 -19 -22z"
+          fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M35 28 l-4 -15 l14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M65 28 l4 -15 l-14 8z" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8" stroke-linejoin="round"/>
+    <ellipse cx="50" cy="31" rx="17" ry="14.5" fill="#f7e9dc" stroke="#6b5b52" stroke-width="1.8"/>
+    <path d="M41 31 q2.5 2.5 5 0" fill="none" stroke="#6b5b52" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M54 31 q2.5 2.5 5 0" fill="none" stroke="#6b5b52" stroke-width="1.6" stroke-linecap="round"/>
+    <circle cx="40" cy="36.5" r="2.6" fill="#f2c4c4" opacity="0.7"/>
+    <circle cx="60" cy="36.5" r="2.6" fill="#f2c4c4" opacity="0.7"/>
+    <path d="M47 37.5 h6" fill="none" stroke="#6b5b52" stroke-width="1.4" stroke-linecap="round"/>
+    <rect x="43" y="56" width="13" height="11" rx="2" fill="#ffffff" stroke="#6b5b52" stroke-width="1.6"/>
+    <path d="M56 59 q4 1.5 0 5" fill="none" stroke="#6b5b52" stroke-width="1.4" stroke-linecap="round"/>
+    <path d="M44 67.5 h11" stroke="#6b5b52" stroke-width="1.4" stroke-linecap="round"/>
+    <text x="71" y="26" font-size="10" fill="#9b96a6" font-style="italic">z</text>
+    <path d="M42 75 v-4 M58 75 v-4" fill="none" stroke="#6b5b52" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+
+  <g font-size="11" fill="#73707d" text-anchor="middle">
+    <text x="60" y="150">待机 idle</text>
+    <text x="165" y="150">专注 focus</text>
+    <text x="270" y="150">完成 done</text>
+    <text x="375" y="150">休息 rest</text>
+  </g>
+</svg>
