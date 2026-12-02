@@ -5,6 +5,7 @@ import { initHer, loadHer } from "./her.js";
 import { initSettings, loadSettings } from "./settings.js";
 import { initToday, refreshToday } from "./today.js";
 import { initActionCenter } from "./action-center.js";
+import { initMood } from "./mood.js";
 import { initReminders } from "./reminders.js";
 import { applySavedTheme } from "./theme.js";
 import { initWeekly, loadWeekly } from "./weekly.js";
@@ -12,6 +13,8 @@ import { showToast, todayHuman } from "./utils.js";
 
 const el = (id) => document.getElementById(id);
 let currentView = "today";
+// 齿轮从哪一页点开的 —— 再点一次就退回那一页（设置不再占底部 tab）。
+let lastView = "today";
 
 // 外观偏好是**这台机器**的事（localStorage），所以启动时就应用 ✓。
 // 早一点执行能少一次颜色闪动 ✓。
@@ -31,9 +34,11 @@ const VIEWS = ["today", "weekly", "chat", "her", "settings"];
 
 function switchView(view) {
     currentView = view;
+    if (view !== "settings") lastView = view;
     document.querySelectorAll(".tab").forEach((button) => {
         button.classList.toggle("active", button.dataset.view === view);
     });
+    el("settings-button").classList.toggle("active", view === "settings");
     for (const name of VIEWS) {
         el(`${name}-view`).classList.toggle("active", view === name);
     }
@@ -66,6 +71,9 @@ function bindGlobal() {
     document.querySelectorAll(".tab").forEach((button) => {
         button.addEventListener("click", () => switchView(button.dataset.view));
     });
+    el("settings-button").addEventListener("click", () => {
+        switchView(currentView === "settings" ? lastView : "settings");
+    });
     el("refresh-button").addEventListener("click", async () => {
         try {
             if (currentView === "today") {
@@ -97,6 +105,7 @@ async function boot() {
     bindGlobal();
     initToday();
     initActionCenter();
+    initMood();
     initReminders();
     initWeekly();
     initChat();

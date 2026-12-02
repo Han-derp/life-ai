@@ -873,3 +873,57 @@ h3 { font-size: 17px; }
 .configuration-warning p { margin: 0 0 6px; }
 .configuration-warning p:last-child { margin-bottom: 0; }
 .tier-provider-label { display: inline-flex; align-items: center; min-height: 38px; }
+
+/* ==========================================================================
+   设置入口与主界面情绪支持（会议纪要 §5.3 / §5.4）
+   ==========================================================================
+   设置不再占底部 tab：一个齿轮固定在**左上角** ✓。
+   情绪支持放在「今天」这一屏里 ✓ —— 不是另一个割裂的聊天页。
+*/
+
+.topbar-title { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.gear-button { flex: none; margin-top: 2px; color: var(--muted); font-size: 18px; }
+.gear-button.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+.mood-card {
+    display: grid;
+    gap: 10px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: rgba(255, 255, 255, .78);
+}
+.mood-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+.mood-copy strong { font-size: 16px; }
+.mood-copy .muted { font-size: 12px; }
+.mood-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mood-chip {
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 7px 14px;
+    background: var(--surface-strong);
+    color: var(--ink);
+    font-size: 13px;
+}
+.mood-chip:hover { border-color: var(--accent); color: var(--accent); }
+.mood-form { display: flex; gap: 8px; }
+.mood-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: #fff;
+    font: inherit;
+    font-size: 14px;
+}
+.mood-reply {
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface-strong);
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

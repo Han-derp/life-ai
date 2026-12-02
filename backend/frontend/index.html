@@ -10,10 +10,14 @@
 <body>
 <div class="app-shell">
     <header class="topbar">
-        <div>
-            <div class="eyebrow">LIFE AI</div>
-            <h1 id="page-title">今天</h1>
-            <div id="today-label" class="muted"></div>
+        <div class="topbar-title">
+            <button id="settings-button" class="icon-button gear-button" title="设置"
+                    aria-label="打开设置">⚙</button>
+            <div>
+                <div class="eyebrow">LIFE AI</div>
+                <h1 id="page-title">今天</h1>
+                <div id="today-label" class="muted"></div>
+            </div>
         </div>
         <div class="topbar-actions">
             <span id="ai-status" class="status-pill">AI 检查中</span>
@@ -26,7 +30,6 @@
         <button class="tab" data-view="weekly">回顾</button>
         <button class="tab" data-view="chat" id="chat-tab">聊天</button>
         <button class="tab" data-view="her">关于TA</button>
-        <button class="tab" data-view="settings">设置</button>
     </nav>
 
     <main>
@@ -37,12 +40,32 @@
                  处理完它**自己就没了** ✓ —— 所以这里没有"已读"按钮，这是故意的 ✓。 -->
             <section id="reminder-strip" class="reminder-strip" aria-label="提醒" hidden></section>
 
+            <!-- 情绪支持直接放在主界面（会议纪要 §5.3），不单独占一个聊天页。
+                 回复复用 /chat，所以他会记得这次对话；AI 不可用时只给一句安抚，不弹错误。 -->
+            <section class="mood-card" aria-label="情绪支持">
+                <div class="mood-copy">
+                    <strong>现在感觉怎么样？</strong>
+                    <span class="muted">不用整理，说出来就好。</span>
+                </div>
+                <div id="mood-chips" class="mood-chips">
+                    <button type="button" class="mood-chip" data-mood="今天有点累">有点累</button>
+                    <button type="button" class="mood-chip" data-mood="今天有点焦虑">有点焦虑</button>
+                    <button type="button" class="mood-chip" data-mood="今天状态还行">还行</button>
+                    <button type="button" class="mood-chip" data-mood="今天心情不错">还不错</button>
+                </div>
+                <form id="mood-form" class="mood-form">
+                    <input id="mood-input" type="text" maxlength="200" autocomplete="off"
+                           placeholder="或者用自己的话说一句…">
+                    <button type="submit" class="ghost-button">说说</button>
+                </form>
+                <div id="mood-reply" class="mood-reply" hidden></div>
+            </section>
+
             <section class="action-center-card" aria-label="行动中心">
-                <div class="eyebrow">ACTION CENTER</div>
-                <h2>你现在想处理什么？</h2>
-                <p class="muted">告诉我目标、困难或当前状态，我会结合今天的安排给你一个可以执行的下一步。</p>
+                <div class="eyebrow">ACTION</div>
+                <h2>现在想做什么？</h2>
                 <form id="action-plan-form" class="action-plan-form">
-                    <textarea id="action-plan-input" rows="2" maxlength="4000" placeholder="例如：我下周要考试，但还没开始，今天也很累"></textarea>
+                    <textarea id="action-plan-input" rows="2" maxlength="4000" placeholder="例如：下周要考试，帮我安排今天"></textarea>
                     <button class="primary-button" type="submit">帮我安排</button>
                 </form>
                 <div class="action-quick-row">
@@ -70,7 +93,7 @@
 
             <div class="content-grid">
                 <div class="section-heading">计划
-                    <small>还没发生的事：日程、DDL、习惯。这里只是"准备"，不代表做到了。</small>
+                    <small>日程、DDL、习惯</small>
                 </div>
 
                 <!-- 计划：三张**摘要卡** ✓
@@ -111,7 +134,7 @@
                 </section>
 
                 <div class="section-heading">实际发生
-                    <small>真的做过的事：番茄会在这里自动落一条，时间轴也可以手记。</small>
+                    <small>番茄与时间轴</small>
                 </div>
 
                 <section class="panel pomodoro-panel">
