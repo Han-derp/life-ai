@@ -27,7 +27,11 @@ from app.schemas.action_plan import (
     ActionStep,
 )
 from app.services.context_service import get_today_context
-from app.services import action_plan_context_service
+from app.services import (
+    action_plan_context_service,
+    life_event_query_service,
+    planning_constraints_service,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,27 +56,33 @@ def _template(message: str) -> ActionPlanDraftResponse:
 
 
 def generate_draft(message: str) -> ActionPlanDraftResponse:
-    """按"你想做什么 + 今天的真实状态"出一份草稿 ✓（**不入库** ✗）。"""
+    """Generate a draft from Today state and one shared LifeEvent projection.
+
+    The same read-only event list feeds both the executable-plan context and
+    deterministic constraint analysis. Constraint-analysis failure is explicit
+    in the payload but does not discard an otherwise usable plan context.
+    """
     try:
         today_context = get_today_context()
-    except Exception:  # noqa: BLE001 - 状态拼不出来不该让整个功能失效
+    except Exception:  # noqa: BLE001 - state failure must not block template/AI fallback
         logger.warning("行动计划：读今天的真实状态失败，只按输入生成", exc_info=True)
         state = json.dumps(
             {
                 "context_available": False,
                 "action_plans_available": False,
+                "planning_constraints_available": False,
             },
             ensure_ascii=False,
             separators=(",", ":"),
         )
     else:
         try:
-            state = action_plan_context_service.build_ai_context(
-                today_context, budget=_CONTEXT_CHARS
+            events = life_event_query_service.list_life_events_for_day(
+                today_context.get("local_date")
             )
-        except Exception:  # noqa: BLE001 - 统一事件读取失败不应阻断草稿生成
+        except Exception:  # noqa: BLE001 - preserve the existing Today-only fallback
             logger.warning(
-                "行动计划：读取统一行动计划上下文失败，退回 Today 状态",
+                "行动计划：统一 LifeEvent 查询失败，退回 Today 状态",
                 exc_info=True,
             )
             try:
@@ -81,14 +91,84 @@ def generate_draft(message: str) -> ActionPlanDraftResponse:
                     [],
                     budget=_CONTEXT_CHARS,
                     action_plans_available=False,
+                    planning_constraints_available=False,
                 )
-            except Exception:  # noqa: BLE001 - 最后保留一个明确、合法的 JSON 兜底
+            except Exception:  # noqa: BLE001 - keep a minimal valid JSON fallback
                 logger.warning("行动计划：Today 上下文也超过预算，使用最小上下文", exc_info=True)
                 state = json.dumps(
-                    {"context_available": True, "action_plans_available": False},
+                    {
+                        "context_available": True,
+                        "action_plans_available": False,
+                        "planning_constraints_available": False,
+                    },
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )
+        else:
+            try:
+                report = planning_constraints_service.build_planning_constraints(
+                    events,
+                    local_date=today_context.get("local_date"),
+                    now=today_context.get("now"),
+                    timezone_name=today_context.get("timezone"),
+                )
+                constraint_payload = planning_constraints_service.to_ai_payload(report)
+                constraints_available = True
+            except Exception:  # noqa: BLE001 - constraint failure must not discard plan context
+                logger.warning(
+                    "行动计划：确定性规划约束分析失败，明确标记不可用",
+                    exc_info=True,
+                )
+                constraint_payload = None
+                constraints_available = False
+
+            try:
+                state = action_plan_context_service.build_ai_context(
+                    today_context,
+                    events=events,
+                    budget=_CONTEXT_CHARS,
+                    planning_constraints=constraint_payload,
+                    planning_constraints_available=constraints_available,
+                )
+            except Exception:  # noqa: BLE001 - retry without constraint detail before dropping plans
+                logger.warning(
+                    "行动计划：包含规划约束的上下文超过预算或构建失败，尝试保留行动计划",
+                    exc_info=True,
+                )
+                try:
+                    state = action_plan_context_service.build_ai_context(
+                        today_context,
+                        events=events,
+                        budget=_CONTEXT_CHARS,
+                        planning_constraints_available=False,
+                    )
+                except Exception:  # noqa: BLE001 - final Today-only fallback
+                    logger.warning(
+                        "行动计划：统一行动计划上下文也无法构建，退回 Today 状态",
+                        exc_info=True,
+                    )
+                    try:
+                        state = action_plan_context_service.serialize_ai_context(
+                            today_context,
+                            [],
+                            budget=_CONTEXT_CHARS,
+                            action_plans_available=False,
+                            planning_constraints_available=False,
+                        )
+                    except Exception:  # noqa: BLE001 - final valid JSON fallback
+                        logger.warning(
+                            "行动计划：Today 上下文也超过预算，使用最小上下文",
+                            exc_info=True,
+                        )
+                        state = json.dumps(
+                            {
+                                "context_available": True,
+                                "action_plans_available": False,
+                                "planning_constraints_available": False,
+                            },
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        )
 
     prompt = load_prompt("action_plan.md").replace("{state}", state)
     user_turn = f"{prompt}\n\n## 他说的\n{message}"

@@ -228,6 +228,46 @@ def _drop_one_plan_detail(payload: dict, protected_plan_ids: set[int]) -> bool:
     return False
 
 
+def _drop_one_planning_constraint_item(payload: dict) -> bool:
+    """Trim repetitive constraint details only after ordinary context details.
+
+    Aggregate counts and the explicit ``truncated`` flag remain, so the model
+    cannot mistake a shortened conflict list for proof that no conflict exists.
+    """
+    constraints = payload.get("planning_constraints")
+    if not isinstance(constraints, dict):
+        return False
+
+    paths = (
+        (("warnings",), "warnings"),
+        (("schedule", "conflicts"), "schedule_conflicts"),
+        (("schedule", "unknown_duration_schedule_ids"), "unknown_duration_schedule_ids"),
+        (("deadlines", "milestone_ids"), "milestone_ids"),
+        (("deadlines", "hierarchy"), "deadline_hierarchy"),
+        (("active_work", "running_pomodoros"), "running_pomodoros"),
+        (("active_work", "active_step_ids"), "active_step_ids"),
+    )
+    for path, omitted_key in paths:
+        parent = constraints
+        for key in path[:-1]:
+            parent = parent.get(key) if isinstance(parent, dict) else None
+            if not isinstance(parent, dict):
+                break
+        else:
+            collection = parent.get(path[-1])
+            if isinstance(collection, list) and collection:
+                collection.pop()
+                constraints["truncated"] = True
+                constraints.setdefault("omitted_items", {})
+                constraints["omitted_items"][omitted_key] = (
+                    constraints["omitted_items"].get(omitted_key, 0) + 1
+                )
+                if "omitted" in payload and "planning_constraint_items" in payload["omitted"]:
+                    payload["omitted"]["planning_constraint_items"] += 1
+                return True
+    return False
+
+
 def _shrink_to_budget(
     payload: dict,
     budget: int,
@@ -239,6 +279,8 @@ def _shrink_to_budget(
             continue
         if _drop_one_plan_detail(payload, protected_plan_ids):
             continue
+        if _drop_one_planning_constraint_item(payload):
+            continue
         return False
     return True
 
@@ -249,6 +291,8 @@ def serialize_ai_context(
     *,
     budget: int = DEFAULT_CONTEXT_CHAR_BUDGET,
     action_plans_available: bool = True,
+    planning_constraints: dict | None = None,
+    planning_constraints_available: bool | None = None,
 ) -> str:
     """Return valid compact JSON within ``budget`` characters.
 
@@ -266,6 +310,10 @@ def serialize_ai_context(
         raise TypeError("action_plans must be a list")
     if type(action_plans_available) is not bool:
         raise TypeError("action_plans_available must be a boolean")
+    if planning_constraints is not None and not isinstance(planning_constraints, dict):
+        raise TypeError("planning_constraints must be a dictionary or None")
+    if planning_constraints_available is not None and type(planning_constraints_available) is not bool:
+        raise TypeError("planning_constraints_available must be a boolean or None")
 
     payload = deepcopy(today_context)
     plans = deepcopy(action_plans)
@@ -285,11 +333,20 @@ def serialize_ai_context(
     }
     payload["action_plans"] = plans
     payload["action_plans_available"] = action_plans_available
+    if planning_constraints is not None:
+        payload["planning_constraints"] = deepcopy(planning_constraints)
+    if planning_constraints_available is not None:
+        payload["planning_constraints_available"] = planning_constraints_available
+    elif planning_constraints is not None:
+        payload["planning_constraints_available"] = True
+
     payload["omitted"] = {
         "executable_steps": total_steps,
         "context_items": 0,
         "plan_details": 0,
     }
+    if planning_constraints is not None or planning_constraints_available is not None:
+        payload["omitted"]["planning_constraint_items"] = 0
 
     if not _shrink_to_budget(payload, budget, protected_plan_ids=active_plan_ids):
         raise ValueError("essential AI context exceeds the character budget")
@@ -335,6 +392,8 @@ def build_ai_context(
     *,
     events: Iterable[LifeEventView] | None = None,
     budget: int = DEFAULT_CONTEXT_CHAR_BUDGET,
+    planning_constraints: dict | None = None,
+    planning_constraints_available: bool | None = None,
 ) -> str:
     """Load unified life events when needed and build the bounded AI payload.
 
@@ -346,4 +405,10 @@ def build_ai_context(
             today_context.get("local_date")
         )
     plans = build_action_plan_context(events)
-    return serialize_ai_context(today_context, plans, budget=budget)
+    return serialize_ai_context(
+        today_context,
+        plans,
+        budget=budget,
+        planning_constraints=planning_constraints,
+        planning_constraints_available=planning_constraints_available,
+    )
