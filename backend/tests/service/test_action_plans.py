@@ -8,6 +8,7 @@
   —— 悄悄冒充 AI 的方案**不可接受** ✓
 """
 
+from copy import deepcopy
 import json
 
 import pytest
@@ -16,7 +17,11 @@ from app.core.exceptions import DomainValidationError, ExternalServiceError
 from app.database.connection import get_connection
 from app.llm import factory
 from app.schemas.action_plan import ActionPlanCreate, ActionStep
-from app.services import action_plan_ai_service, action_plan_service
+from app.services import (
+    action_plan_ai_service,
+    action_plan_context_service,
+    action_plan_service,
+)
 
 
 def _plan(**overrides) -> ActionPlanCreate:
@@ -248,3 +253,116 @@ def test_the_blocking_type_is_stored_with_the_plan(client):
     plan = action_plan_service.create_plan(_plan(blocking_type="stalled"))
 
     assert plan["blocking_type"] == "stalled"
+
+
+# ---------- C-03.3B：行动计划上下文预算优先级验收 ----------
+
+
+def test_context_budget_keeps_active_step_and_preserves_step_order():
+    """预算不足时优先保留 active 步骤，最终数组仍按 position/id 排序。"""
+    today_context = {"local_date": "2026-12-03"}
+    steps = [
+        {
+            "id": 1000 + position,
+            "position": position,
+            "title": f"步骤{position}：" + ("需要认真完成这一项任务并记录过程。" * 10),
+            "status": "active" if position == 11 else "pending",
+            **(
+                {"started_at": "2026-12-03T07:00:00+00:00"}
+                if position == 11
+                else {}
+            ),
+        }
+        for position in range(12)
+    ]
+    action_plans = [
+        {
+            "id": 101,
+            "title": "期末复习计划",
+            "status": "active",
+            "executable_steps": steps,
+        }
+    ]
+    original_today_context = deepcopy(today_context)
+    original_action_plans = deepcopy(action_plans)
+
+    serialized = action_plan_context_service.serialize_ai_context(
+        today_context,
+        action_plans,
+        budget=2000,
+    )
+
+    payload = json.loads(serialized)
+    retained_steps = payload["action_plans"][0]["executable_steps"]
+
+    assert payload["omitted"]["executable_steps"] > 0
+    assert len(retained_steps) < len(steps)
+    assert any(
+        step["id"] == 1011 and step["status"] == "active"
+        for step in retained_steps
+    )
+    assert [
+        (step["position"], step["id"]) for step in retained_steps
+    ] == sorted(
+        (step["position"], step["id"]) for step in retained_steps
+    )
+    assert payload["omitted"]["executable_steps"] == len(steps) - len(retained_steps)
+    assert len(serialized) <= 2000
+    assert today_context == original_today_context
+    assert action_plans == original_action_plans
+
+
+def test_context_budget_prioritizes_oldest_active_step_across_plans():
+    """多个 active 步骤争用预算时，优先保留开始时间最早的步骤。"""
+    today_context = {"local_date": "2026-12-03"}
+    long_title = "正在执行的步骤：" + (
+        "必须保留当前正在执行的工作上下文。" * 60
+    )
+    action_plans = [
+        {
+            "id": 101,
+            "title": "计划 A",
+            "status": "active",
+            "executable_steps": [
+                {
+                    "id": 1001,
+                    "position": 0,
+                    "title": long_title,
+                    "status": "active",
+                    "started_at": "2026-12-03T09:00:00+00:00",
+                }
+            ],
+        },
+        {
+            "id": 202,
+            "title": "计划 B",
+            "status": "active",
+            "executable_steps": [
+                {
+                    "id": 2001,
+                    "position": 0,
+                    "title": long_title,
+                    "status": "active",
+                    "started_at": "2026-12-03T08:00:00+00:00",
+                }
+            ],
+        },
+    ]
+
+    serialized = action_plan_context_service.serialize_ai_context(
+        today_context,
+        action_plans,
+        budget=2000,
+    )
+
+    payload = json.loads(serialized)
+    retained = [
+        (plan["id"], step["id"])
+        for plan in payload["action_plans"]
+        for step in plan["executable_steps"]
+    ]
+
+    # 计划 B 的 ID 更大，但其 active 步骤开始得更早，应先获得预算。
+    assert retained == [(202, 2001)]
+    assert payload["omitted"]["executable_steps"] == 1
+    assert len(serialized) <= 2000

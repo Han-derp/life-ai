@@ -12,7 +12,7 @@
 2. **失败必须让用户看见** ✗ —— 不吞异常 ✓；兜底模板可以给 ✓，
    但返回的 `source` 必须是 `"template"` ✓，界面据此说明 ✓
 3. **上下文要有上限** ✓ —— 今天的真实状态可能很长 ✓，
-   整段塞进 prompt 会顶满预算 ✗（`_CONTEXT_CHARS` ✓）
+   必须结构化裁减并保持 JSON 完整，不能直接截断字符串。
 """
 
 import json
@@ -27,12 +27,12 @@ from app.schemas.action_plan import (
     ActionStep,
 )
 from app.services.context_service import get_today_context
+from app.services import action_plan_context_service
 
 logger = logging.getLogger(__name__)
 
-#: 喂给模型"今天状态"的字符上限 ✓。
-#: 约 2000 字符 ≈ 700 token ✓ —— 够它判断"今天还剩多少时间" ✓，又不会顶满预算 ✓。
-_CONTEXT_CHARS = 2000
+#: 喂给模型"今天状态"的字符上限；结构化裁减服务负责满足该上限。
+_CONTEXT_CHARS = action_plan_context_service.DEFAULT_CONTEXT_CHAR_BUDGET
 
 
 def _template(message: str) -> ActionPlanDraftResponse:
@@ -54,12 +54,43 @@ def _template(message: str) -> ActionPlanDraftResponse:
 def generate_draft(message: str) -> ActionPlanDraftResponse:
     """按"你想做什么 + 今天的真实状态"出一份草稿 ✓（**不入库** ✗）。"""
     try:
-        state = json.dumps(get_today_context(), ensure_ascii=False, default=str)
+        today_context = get_today_context()
     except Exception:  # noqa: BLE001 - 状态拼不出来不该让整个功能失效
         logger.warning("行动计划：读今天的真实状态失败，只按输入生成", exc_info=True)
-        state = "（读不到今天的真实状态 ✓）"
+        state = json.dumps(
+            {
+                "context_available": False,
+                "action_plans_available": False,
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    else:
+        try:
+            state = action_plan_context_service.build_ai_context(
+                today_context, budget=_CONTEXT_CHARS
+            )
+        except Exception:  # noqa: BLE001 - 统一事件读取失败不应阻断草稿生成
+            logger.warning(
+                "行动计划：读取统一行动计划上下文失败，退回 Today 状态",
+                exc_info=True,
+            )
+            try:
+                state = action_plan_context_service.serialize_ai_context(
+                    today_context,
+                    [],
+                    budget=_CONTEXT_CHARS,
+                    action_plans_available=False,
+                )
+            except Exception:  # noqa: BLE001 - 最后保留一个明确、合法的 JSON 兜底
+                logger.warning("行动计划：Today 上下文也超过预算，使用最小上下文", exc_info=True)
+                state = json.dumps(
+                    {"context_available": True, "action_plans_available": False},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
 
-    prompt = load_prompt("action_plan.md").replace("{state}", state[:_CONTEXT_CHARS])
+    prompt = load_prompt("action_plan.md").replace("{state}", state)
     user_turn = f"{prompt}\n\n## 他说的\n{message}"
 
     try:
