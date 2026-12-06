@@ -31,6 +31,17 @@
 
     <main>
         <section id="today-view" class="view active">
+            <section class="pet-card" aria-label="宠物形象">
+                <div class="pet-figure" data-state="idle" data-preset="nuomi">
+                    <img class="pet-art" src="/assets/pets/nuomi/nuomi_idle_0_384.webp"
+                         width="120" height="120" alt="" decoding="async">
+                </div>
+                <div class="pet-meta">
+                    <div class="pet-name">糯米</div>
+                    <div class="pet-state" data-state="idle">待机中</div>
+                    <p class="pet-mood"></p>
+                </div>
+            </section>
             <!-- 站内提醒 ✓（2026-10-05 第三轮 ✓）——
                  ⚠️ 只做**站内** ✗：关掉浏览器之后的通知是另一个交付能力 ✓（用户明确划的边界）。
                  内容是**算出来的** ✓（过期的 DDL / 今天到期的 / 跑太久的步骤），

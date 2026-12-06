@@ -873,3 +873,159 @@ h3 { font-size: 17px; }
 .configuration-warning p { margin: 0 0 6px; }
 .configuration-warning p:last-child { margin-bottom: 0; }
 .tier-provider-label { display: inline-flex; align-items: center; min-height: 38px; }
+/* ==========================================================================
+   桌宠形象卡（「今天」页顶部）—— 规格：docs/mascot/05 / 06 / 07
+   ==========================================================================
+   ⚠️ 动画挂在 **.pet-figure** 上，不挂 img：
+      换 `src` 时容器不重排，呼吸相位不跳（05 §6.1）。
+   ⚠️ 只动 transform / opacity，scale ≤ 1.05、rotate ≤ 1°（05 §6.3 / §6.4）。
+   ⚠️ 素材第 4 周才到位，所以 `.is-fallback` 是**常态**：它要看起来像
+      「简约模式」，而不是「加载失败」（07 §10 / 10 风险表）。
+   ========================================================================== */
+
+.pet-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 360px;              /* 桌面固定 360×120，不参与 content-grid 拉伸 */
+    max-width: 100%;
+    height: 120px;
+    margin-bottom: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;          /* 呼吸放大时只裁掉透明边，避免溢出圆角 */
+}
+
+.pet-figure {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: 0 0 120px;
+    width: 120px;
+    height: 120px;
+    aspect-ratio: 1 / 1;
+    transform-origin: 50% 82%; /* 脚底不动，向上呼吸 */
+    /* 三条动画各管一个属性：呼吸用 transform，浮动用 translate，微摆用 rotate。
+       ⚠️ 用"独立变换属性"而不是把它们塞进同一个 transform —— 三条周期不同，
+       塞在一起就只能取同一个 keyframes，呼吸会被浮动的节拍带跑（05 §6.2）。 */
+    animation:
+        pet-breathe-idle 3.8s ease-in-out infinite,
+        pet-float-idle 5.2s ease-in-out infinite,
+        pet-sway-idle 7.4s ease-in-out infinite;
+}
+
+.pet-art {
+    width: 120px;
+    height: 120px;             /* 与 width/height 属性一致，换图不抖（05 §8.3） */
+    object-fit: contain;
+}
+
+/* 三级降级第 3 级：灰底 + 名字首字，**绝不显示浏览器破图图标**（07 §7） */
+.pet-figure.is-fallback {
+    background: var(--accent-soft);
+}
+.pet-figure.is-fallback::after {
+    content: attr(data-initial);
+    color: var(--muted);
+    font-size: 34px;
+    font-weight: 800;
+    letter-spacing: .02em;
+}
+.pet-figure.is-fallback .pet-art { visibility: hidden; }
+
+.pet-meta {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+.pet-name { font-weight: 750; }
+.pet-state { color: var(--muted); font-size: 12px; }
+.pet-state[data-state="focus"] { color: var(--accent); }
+.pet-state[data-state="done"] { color: var(--success); }
+.pet-state.is-stale { opacity: .55; }   /* 接口 500：保持当前图，只把标签变灰 */
+
+.pet-mood {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+/* 四状态节拍：只有幅度和周期不同，所以关掉动画也认得出（05 §6.2） */
+@keyframes pet-breathe-idle {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.035); }
+}
+@keyframes pet-breathe-focus {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.02); }
+}
+@keyframes pet-breathe-rest {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.04); }
+}
+@keyframes pet-pop {
+    0% { transform: scale(.94) translateY(2px); opacity: .6; }
+    60% { transform: scale(1.02) translateY(0); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+}
+
+/* 浮动 / 微摆：数值见 05 §6.2（浮动 ±2px，微摆 ±0.8°），各走各的周期。 */
+@keyframes pet-float-idle {
+    0%, 100% { translate: 0 0; }
+    25% { translate: 0 -2px; }
+    75% { translate: 0 2px; }
+}
+@keyframes pet-float-focus {
+    0%, 100% { translate: 0 0; }
+    25% { translate: 0 -1px; }
+    75% { translate: 0 1px; }
+}
+@keyframes pet-float-rest {
+    0%, 100% { translate: 0 0; }
+    25% { translate: 0 -1px; }
+    75% { translate: 0 1px; }
+}
+@keyframes pet-sway-idle {
+    0%, 100% { rotate: -0.8deg; }
+    50% { rotate: 0.8deg; }
+}
+@keyframes pet-sway-rest {
+    0%, 100% { rotate: -0.6deg; }
+    50% { rotate: 0.6deg; }
+}
+
+.pet-figure[data-state="focus"] {
+    animation-name: pet-breathe-focus, pet-float-focus;
+    animation-duration: 3.2s, 4.4s;
+}
+.pet-figure[data-state="rest"] {
+    animation-name: pet-breathe-rest, pet-float-rest, pet-sway-rest;
+    animation-duration: 5.6s, 7.0s, 9.0s;
+}
+/* done：呼吸回落到 idle 的节奏，另加一次性 pop（0.45s × 1） */
+.pet-figure[data-state="done"] .pet-art { animation: pet-pop .45s ease-out 1; }
+
+/* 灰底占位模式只呼吸：那一格是**文字**占位，跟着浮动/微摆会像错位抖动 */
+.pet-figure.is-fallback { animation: pet-breathe-idle 3.8s ease-in-out infinite; }
+
+/* 切到后台 / 滚出视口 → 暂停（JS 只切这个类，06 §4 / 07 §6） */
+.pet-figure.is-paused,
+.pet-figure.is-paused .pet-art { animation-play-state: paused; }
+
+/* 减少动态效果：全停，但四个状态的标签与灰底占位仍然分得清（07 §10） */
+@media (prefers-reduced-motion: reduce) {
+    .pet-figure,
+    .pet-figure .pet-art { animation: none !important; }
+}
+
+/* soft 主题兜底：静态 filter，只渲染一次，不违反「只许动 transform/opacity」（05 §9） */
+[data-theme="soft"] .pet-card { border-color: #f3e8ef; }
+[data-theme="soft"] .pet-card img { filter: sepia(.10) saturate(1.05) hue-rotate(-6deg); }
+
+@media (max-width: 760px) {
+    .pet-card { width: 100%; }   /* 手机：宽 100%、高 120（05 §6.1.1） */
+}
+

@@ -2,6 +2,7 @@ import { get } from "./api.js";
 import { initChat, loadChat } from "./chat.js";
 import { initContextPanel, loadContextPreview } from "./context.js";
 import { initHer, loadHer } from "./her.js";
+import { initPet } from "./pet.js";
 import { initSettings, loadSettings } from "./settings.js";
 import { initToday, refreshToday } from "./today.js";
 import { initActionCenter } from "./action-center.js";
@@ -103,6 +104,7 @@ async function boot() {
     initContextPanel();
     initHer();
     initSettings();
+    initPet();
     await loadHealth();
     await refreshToday();
 }
