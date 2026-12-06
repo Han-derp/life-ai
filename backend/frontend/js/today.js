@@ -1036,6 +1036,10 @@ function bindPomodoro() {
         try {
             const session = await post("/pomodoro/start", payload);
             renderPomodoroRunning(session);
+            // 宠物卡的两个事实端点有 60 秒内存缓存（06 §6）：不通知它，
+            // 点「开始专注」后卡片最长 60 秒仍是 idle（2026-12-05 真机复测的现象）。
+            // 只发"事实可能变了"，状态仍由 06 §2 现算 —— 不在这里猜状态（红线 3）。
+            document.dispatchEvent(new CustomEvent("pet:facts-changed"));
             showToast("番茄开始");
         } catch (error) { showToast(error.message, 3800); }
     });
@@ -1056,6 +1060,9 @@ function bindPomodoro() {
         if (!runningPomodoro) return;
         try {
             await post(`/pomodoro/${runningPomodoro.id}/cancel`, {});
+            // 取消同理：不通知的话卡片会继续显示「在陪你专注」最长 60 秒
+            // （06 §7 第 1 条）。取消**不**派发 pet:done —— 那仍然只在 finish 后发。
+            document.dispatchEvent(new CustomEvent("pet:facts-changed"));
             showToast("番茄已取消");
             await refreshToday();
         } catch (error) { showToast(error.message, 3800); }

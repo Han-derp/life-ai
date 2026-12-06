@@ -215,3 +215,54 @@ def test_nobody_uses_the_browser_native_dialogs():
             offenders.append(f"{path.name}: {match.group(1)}()")
 
     assert not offenders, f"这些地方在用浏览器原生对话框：{offenders}"
+
+# ---------- 6. 宠物卡的两个跨模块事件 ----------
+#
+# ⚠️ 2026-12-05 真机复测抓到的现象 ✓：点「开始专注」后，宠物卡最长 **60 秒** 才进
+# `focus` ✗；点「取消」后最长 60 秒仍显示「在陪你专注」✗。
+#
+# 病因不在状态机 ✓ —— `pet.js` 的两个事实端点做了 60 秒内存缓存（06 §6），
+# 而 `today.js` 的「开始 / 取消」**从不通知它** ✗。
+#
+# ⚠️ 这类断链**完全静默** ✓：
+#   · 事件没人派 → 卡片停在旧结论（不报错）
+#   · 派了没人听 → 同样什么都不发生
+# 两边各少一行，页面看起来完全正常，只是"点了没反应" ✗ —— 正是本文件要盯的那一类 ✓。
+
+PET_EVENTS = {
+    "pet:done": ("结束并记录", 1),
+    "pet:facts-changed": ("开始 / 取消各一次", 2),
+}
+
+
+def test_pet_events_are_dispatched_and_listened_on_both_ends():
+    today_js = (FRONTEND / "js" / "today.js").read_text("utf-8")
+    pet_js = (FRONTEND / "js" / "pet.js").read_text("utf-8")
+
+    for event, (where, expected) in PET_EVENTS.items():
+        dispatched = len(re.findall(rf'dispatchEvent\(new CustomEvent\("{event}"\)\)', today_js))
+        assert dispatched == expected, (
+            f"today.js 里 {event} 应该派发 {expected} 次（{where}），现在是 {dispatched} 次 ✗ —— "
+            "少一次就有按钮要干等 60 秒缓存过期才生效"
+        )
+        assert f'addEventListener("{event}"' in pet_js, (
+            f"pet.js 没有监听 {event} ✗ —— 今天页通知了也没人接"
+        )
+
+
+def test_pet_preloads_all_four_states():
+    """`05` §8.1：进页面预载 4 态；少一张，切过去就会闪一帧空白 ✓。
+
+    ⚠️ `onload` 不够 —— 必须等 `decode()`（§8.1 第 2 条 / §8.2），
+    否则"已下载未解码"的图在赋值 `src` 的那一帧仍是空白 ✗。
+    """
+    pet_js = (FRONTEND / "js" / "pet.js").read_text("utf-8")
+
+    assert "preloadArt" in pet_js, "pet.js 的预载入口不见了 ✗（05 §8.1）"
+    assert "image.decode()" in pet_js, (
+        "探测只等 onload、不等 decode() ✗ —— 换 src 那一帧可能空白（05 §8.1）"
+    )
+    assert 'const STATES = ["idle", "focus", "done", "rest"]' in pet_js, (
+        "pet.js 的 STATES 四态常量不见了或被改了 ✗ —— data-state 只允许这四个值（07 §3）"
+    )
+

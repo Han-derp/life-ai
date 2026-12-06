@@ -12,7 +12,8 @@
  *   3. 请求失败 → 保持当前那张图 + 标签变灰，**不回退成 idle**（05 §8.5）
  *
  * ⚠️ 这里不 import today.js / settings.js（无打包，靠原生 ES module，红线 5）；
- *    与今天页只通过 `document` 上的 `pet:done` 事件通信（06 §2.1）。
+ *    与今天页只通过 `document` 上的两个事件通信：`pet:done`（刚完成，带语义）/
+ *    `pet:facts-changed`（事实可能变了，只让缓存失效）—— 06 §2.1 / §2.1.1。
  */
 import { get } from "./api.js";
 
@@ -23,6 +24,9 @@ const ART = {
     tiaotiao: { idle: "tiaotiao_idle_0", focus: "tiaotiao_focus_0", done: "tiaotiao_done_0", rest: "tiaotiao_rest_0" },
     xiaodeng: { idle: "xiaodeng_idle_0", focus: "xiaodeng_focus_0", done: "xiaodeng_done_0", rest: "xiaodeng_rest_0" },
 };
+
+// 四态的唯一来源（05 §1）。预载与预探测都读它，别在第二个地方再列一遍。
+const STATES = ["idle", "focus", "done", "rest"];
 
 // 名字来自 manifest 的 display_name；key 是 **preset_key**（不是 personality_key）
 const PRESETS = {
@@ -193,7 +197,15 @@ function artUrl(state, ext) {
 function probe(url) {
     return new Promise((resolve) => {
         const image = new Image();
-        image.onload = () => resolve(true);
+        image.onload = () => {
+            // onload 只代表"能显示"：再等 decode() 才是"解码完成"。
+            // 不等它的后果是换 `src` 的那一帧可能空白（05 §8.1 第 2 条 / §8.2）。
+            if (typeof image.decode === "function") {
+                image.decode().then(() => resolve(true), () => resolve(true));
+            } else {
+                resolve(true);
+            }
+        };
         image.onerror = () => resolve(false);
         image.src = url;
     });
@@ -226,6 +238,13 @@ async function syncArt(state) {
     ui.figure.classList.remove("is-fallback");
     ui.art.hidden = false;
     if (ui.art.getAttribute("src") !== url) ui.art.src = url;
+}
+
+// 预载 4 态（05 §8.1）：进页面就把 4 个状态的探测跑完，切过去直接命中 artCache，
+// 不会"切的那一帧才发现 404 / 才开始解码"。
+// 素材没到位时这 8 个请求全是 404 —— 预期内（10 §2 W3-2），降级仍走 .is-fallback。
+async function preloadArt() {
+    await Promise.all(STATES.map((state) => resolveArt(state)));
 }
 
 /* ---------- 4. 心情：另一条线，别和状态混（07 §5.4） ---------- */
@@ -324,7 +343,15 @@ export function initPet() {
         void refresh({ force: true });
     });
 
+    // 「开始 / 取消番茄」成功后的事实失效信号（06 §2.1.1）：
+    // 只作废两个事实端点的缓存再重拉，**不带任何状态语义** —— 与 pet:done 的分工就在这里。
+    document.addEventListener("pet:facts-changed", () => {
+        facts.at = Number.NEGATIVE_INFINITY;
+        void refresh({ force: true });
+    });
+
     void loadMood();
+    void preloadArt();
     void refresh({ force: true });
     setInterval(() => { if (!document.hidden) void refresh(); }, POLL_MS);
     setInterval(() => { if (!document.hidden) void loadMood(); }, MOOD_REFRESH_MS);
