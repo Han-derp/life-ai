@@ -56,6 +56,14 @@ const REST_WINDOW = { startHour: 23, endHour: 6 };
 // 06 §2.2 / §5 的现行口径写好，不用返工。
 const APPEARANCE_URL = null;
 
+// 照片（08 §4 / 03 §2）：**只用来显示** —— 不参与状态、不参与选角、不发给任何模型。
+// A 的 `GET/PUT /pet/profile` 与 `POST/DELETE /pet/profile/photo` 若还没上线，
+// 下面几处请求全部走 catch：卡片行为与 v1.3 完全一致（只显示立绘、不留空框）。
+const PROFILE_URL = "/pet/profile";
+const PHOTO_URL = "/pet/profile/photo";
+const PHOTO_MAX_EDGE = 1024;              // 08 §4 第 1 条：长边 ≤1024
+const PHOTO_MAX_BYTES = 300 * 1024;       // 11 W4-5 判据：发出去 ≤300KB
+
 // A 的 current_state → 视觉 4 态。只允许"多对一"，未知值保持当前图（06 §2.2）。
 const STATE_TO_VISUAL = {
     idle: "idle",
@@ -68,6 +76,7 @@ const STATE_TO_VISUAL = {
 let ui = null;
 let presetKey = "nuomi";
 let remoteState = null;
+let photoUrl = null;                 // 上一次成功显示的 photo_url（避免每轮轮询重设 src）
 
 // 事实缓存：只存"有没有在专注"，不存状态本身 —— 状态永远是算出来的（红线 3）
 let facts = { pomodoro: false, ongoing: false, at: Number.NEGATIVE_INFINITY };
@@ -247,6 +256,67 @@ async function preloadArt() {
     await Promise.all(STATES.map((state) => resolveArt(state)));
 }
 
+/* ---------- 3.5 照片：只显示，不进状态机（07 §3 v1.4 / 08 §4） ----------
+ *
+ * ⚠️ 三条硬约束（08 §4）：
+ *   1. 照片**不替换立绘** —— `.pet-art` 一直在，照片只是 48px 头像；
+ *   2. 照片**不影响状态 / 选角** —— 挂掉时卡片与"没有照片"时一模一样；
+ *   3. 照片**不发给任何模型** —— 这里只有 `<img src>`，没有任何 base64。
+ *
+ * ⚠️ `GET /pet/profile` 与 `POST/DELETE /pet/profile/photo` 是 **A** 的端点（11 §5）。
+ *   还没上线时这里必然 404 —— 所以失败只打一条 `console.debug`，卡片保持 v1.3 的
+ *   样子（`.pet-photo` 一直 `hidden`），**不出现空框、不出现死按钮**。
+ */
+
+/** 有照片 → 亮起 48px 头像；没照片 → 回到 `hidden`（尺寸为 0，不占位）。 */
+function applyPhoto(url) {
+    if (!ui?.photo) return;
+
+    const next = typeof url === "string" ? url : "";
+    if (next === photoUrl) return;      // 轮询里反复设同一个 src 会重新解码
+
+    photoUrl = next;
+    if (!next) {
+        ui.photo.hidden = true;
+        ui.photo.removeAttribute("src");
+        ui.meta?.classList.remove("has-photo");
+        return;
+    }
+
+    ui.photo.src = next;
+    ui.photo.hidden = false;
+    ui.meta?.classList.add("has-photo");
+}
+
+/** `display_name` / `preset_key` / `photo_url` 一次拿全（03 §2），逐个字段容错。 */
+function applyProfile(data) {
+    if (!data || typeof data !== "object") return;
+
+    if (PRESETS[data.preset_key] && data.preset_key !== presetKey) {
+        presetKey = data.preset_key;
+        if (ui) {
+            ui.figure.dataset.preset = presetKey;
+            ui.figure.dataset.initial = PRESETS[presetKey].name.slice(0, 1);
+            void syncArt(current);
+        }
+    }
+
+    const displayName = typeof data.display_name === "string" ? data.display_name.trim() : "";
+    // 留空 = 用立绘自带的名字（用户可以在设置页把自定义名清掉）
+    if (ui) ui.name.textContent = displayName || PRESETS[presetKey].name;
+
+    applyPhoto(data.photo_url);
+}
+
+async function loadProfile() {
+    try {
+        applyProfile(await get(PROFILE_URL));
+    } catch (error) {
+        // 端点还没上线（404）或网络抖了一下：**保持现状**，不把已经显示的照片抹掉。
+        console.debug("[pet] 读不到 /pet/profile，照片位按「没有照片」显示：", error.message);
+    }
+}
+
 /* ---------- 4. 心情：另一条线，别和状态混（07 §5.4） ---------- */
 
 async function loadMood() {
@@ -314,12 +384,14 @@ export function initPet() {
     const card = document.querySelector(".pet-card");
     const figure = card?.querySelector(".pet-figure");
     const art = figure?.querySelector(".pet-art");
+    const meta = card?.querySelector(".pet-meta");
+    const photo = card?.querySelector(".pet-photo");
     const name = card?.querySelector(".pet-name");
     const state = card?.querySelector(".pet-state");
     const mood = card?.querySelector(".pet-mood");
     if (!card || !figure || !art || !name || !state || !mood) return;
 
-    ui = { card, figure, art, name, state, mood };
+    ui = { card, figure, art, meta, photo, name, state, mood };
 
     // `data-preset` **只挂在 .pet-figure 上**（一处真值）；值用 preset_key，
     // 不是 personality_key、不是中文名（07 §3 第 3 条）。默认 nuomi。
@@ -350,10 +422,106 @@ export function initPet() {
         void refresh({ force: true });
     });
 
+    document.addEventListener("pet:profile-changed", () => {
+        // 设置页存完照片 / 名字 / 选角后**只发这一个事件**（07 §14.1）：
+        // 卡片重读一次 /pet/profile —— 照片、名字、选角一处生效，不做第二套本地状态。
+        // ⚠️ 名字与选角共用一个事件：分成两个的话，「改名字」那条会被
+        //    `detail.preset === presetKey` 的早退吞掉，卡片上的名字就不跟着变了。
+        void loadProfile();
+    });
+
+    void loadProfile();
     void loadMood();
     void preloadArt();
     void refresh({ force: true });
     setInterval(() => { if (!document.hidden) void refresh(); }, POLL_MS);
     setInterval(() => { if (!document.hidden) void loadMood(); }, MOOD_REFRESH_MS);
 }
+
+/* ---------- 7. 上传 / 删除：给设置页用的两个函数（07 §12 差异 1 / 08 §4） ----------
+ *
+ * ⚠️ **必须用裸 `fetch` + `FormData`，不能用 `api()`** —— `js/api.js` 会给每个请求
+ *    写上 `Content-Type: application/json`，那会把 multipart 的 boundary 一起写死，
+ *    浏览器再也补不上 boundary，后端一读就是 400（07 §12 差异 1 第 2 条）。
+ *    同理：**绝不手动设 Content-Type**，让浏览器自己写那一行。
+ *
+ * ⚠️ 字段名固定 `file`（A 的 `UploadFile = File(...)` 参数名），换名字后端收不到。
+ *
+ * ⚠️ 照片**不发给任何模型**：这里只做"缩放 + 上传"，不读内容、不转 base64（08 §4 第 3 条）。
+ */
+
+async function readError(response) {
+    try {
+        const data = await response.json();
+        if (typeof data?.detail === "string" && data.detail) return data.detail;
+    } catch {
+        // 不是 JSON（502 的 HTML、空体 204…）就走下面的状态码文案
+    }
+    return `请求失败（${response.status}）`;
+}
+
+/** 长边缩到 ≤1024 并压到 ≤300KB，返回可直接 append 的 JPEG Blob（08 §4 第 1 条）。 */
+async function shrinkPhoto(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("这个浏览器画不出 canvas，换一个试试");
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+
+    // 质量阶梯 0.9 → 0.8 → 0.7：只降不升；最后一档仍超标也照样发，
+    // 交给后端的 2MB 闸门（前端 300KB 只是"发得动"，不是安全边界）。
+    for (const quality of [0.9, 0.8, 0.7]) {
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+        if (blob && (blob.size <= PHOTO_MAX_BYTES || quality === 0.7)) return blob;
+    }
+    throw new Error("这张图压不动，换一张试试");
+}
+
+/** 上传：成功返回后端的 `{ photo_ref, photo_url }`，本页立刻亮起来。 */
+export async function uploadPetPhoto(file) {
+    const blob = await shrinkPhoto(file);
+    const form = new FormData();
+    form.append("file", blob, "pet-photo.jpg");   // 字段名 `file` 写死（A 的 UploadFile 参数名）
+
+    // 裸 fetch：**不设 headers**，浏览器自动带 multipart boundary（07 §12 差异 1）
+    const response = await fetch(`/api/v1${PHOTO_URL}`, { method: "POST", body: form });
+    if (!response.ok) throw new Error(await readError(response));
+
+    const data = await response.json();
+    applyPhoto(data?.photo_url);
+    return data;
+}
+
+/** 删除：**幂等** —— 没有照片也当成功（A 的 DELETE 也返回 204）。 */
+export async function deletePetPhoto() {
+    const response = await fetch(`/api/v1${PHOTO_URL}`, { method: "DELETE" });
+    // 404 也当"本来就没有"：幂等的要求写在 11 §5，别在这里改成抛错
+    if (!response.ok && response.status !== 404) throw new Error(await readError(response));
+    applyPhoto(null);
+}
+
+/* ---------- 8. 给设置页的两个小出口：名字表与 192 档缩略图 URL ----------
+ *
+ * ⚠️ 为什么从这里出：选角键 / 中文名 / 资源路径**只允许一处真值**（07 §4.2）。
+ *   设置页自己再抄一份 `{nuomi:"糯米"}`，改名字时就会漏掉一边 —— 静默不一致。
+ */
+
+/** 三选一的键与中文名（顺序即 PRESETS 的声明顺序）。 */
+export function presetOptions() {
+    return Object.entries(PRESETS).map(([key, preset]) => ({ key, name: preset.name }));
+}
+
+/** 设置页缩略图用 **192 档**（07 §4.1）：384 档只给卡片，别混用。 */
+export function presetThumbUrl(key) {
+    const art = ART[key];
+    return art ? `/assets/pets/${key}/${art.idle}_192.webp` : "";
+}
+
 

@@ -37,6 +37,11 @@
                          width="120" height="120" alt="" decoding="async">
                 </div>
                 <div class="pet-meta">
+                    <!-- 48px 照片位（07 §3 v1.4 / 08 §4）：**hidden 是默认态**，
+                         没有照片时这一列不存在，卡片观感与 v1.3 完全一致。
+                         src 空着不写占位图 —— 写了就会先发一次请求再被替换。 -->
+                    <img class="pet-photo" src="" alt="你家的它" width="48" height="48"
+                         decoding="async" hidden>
                     <div class="pet-name">糯米</div>
                     <div class="pet-state" data-state="idle">待机中</div>
                     <p class="pet-mood"></p>
@@ -509,6 +514,17 @@
                     </div>
                     <div id="settings-theme" class="settings-mode"></div>
                     <p class="muted">只影响观感，不影响任何功能。存在本机浏览器里。</p>
+                </section>
+
+                <section class="panel wide-panel">
+                    <div class="panel-header">
+                        <div><div class="eyebrow">PET</div><h2>你家的它</h2></div>
+                    </div>
+                    <p class="muted">
+                        立绘是她的角色，照片是<strong>你的所有权</strong> —— 两者并存：
+                        照片只当 48px 头像，<strong>不会替掉立绘</strong>，也不影响她现在在做什么。
+                    </p>
+                    <div id="settings-pet" class="settings-mode"></div>
                 </section>
 
                 <section class="panel wide-panel">

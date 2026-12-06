@@ -266,3 +266,60 @@ def test_pet_preloads_all_four_states():
         "pet.js 的 STATES 四态常量不见了或被改了 ✗ —— data-state 只允许这四个值（07 §3）"
     )
 
+# ---------- 7. 照片上传的两端契约（W4-5 / 08 §4） ----------
+#
+# ⚠️ 这一组盯的是上传那条路**唯一能踩塌的坑** ✓：
+#   `js/api.js` 的 `api()` 给每个请求写死 `Content-Type: application/json`
+#   → multipart 的 boundary 当场作废 → 后端收到的是"根本不是 multipart"的 400 ✓。
+#
+# 两边都**不会报错** ✓：前端只 toast 一句「请求失败（400）」，
+# 界面上就是"照片一直不出现" ✗ —— 正是本文件要盯的那一类 ✓。
+#
+# ⚠️ 字段名 `file` 是 A 的 `UploadFile = File(...)` 参数名 ✓，
+#    改成 `photo` 之类后端直接 422 ✓（11 §5 的钉死条款）。
+
+PHOTO_FIELD = "file"
+PHOTO_ACCEPT = "image/jpeg,image/png,image/webp"
+
+
+def test_the_photo_upload_never_goes_through_the_json_helper():
+    pet_js = (FRONTEND / "js" / "pet.js").read_text("utf-8")
+
+    assert "FormData" in pet_js, "照片上传没走 FormData ✗ —— 手搓 body 一定缺 boundary"
+    assert "fetch(`/api/v1${PHOTO_URL}`" in pet_js, (
+        "上传 / 删除必须用**裸 fetch** 打 /pet/profile/photo ✗ —— "
+        "走 api() 会被写死成 application/json，multipart 直接失效（07 §12 差异 1）"
+    )
+    for call in ('api("/pet/profile/photo"', 'post("/pet/profile/photo"',
+                 'put("/pet/profile/photo"'):
+        assert call not in pet_js, (
+            f"照片端点走了 JSON 助手：{call} ✗ —— 后端只会收到 400，而界面只显示"
+            "「请求失败（400）」，看不出是这里的问题"
+        )
+    assert not re.search(r'"Content-Type"\s*:', pet_js), (
+        "pet.js 手动设了 Content-Type ✗ —— 会把浏览器自动生成的 multipart boundary 冲掉"
+    )
+
+
+def test_the_upload_field_name_and_the_accepted_types_are_pinned():
+    pet_js = (FRONTEND / "js" / "pet.js").read_text("utf-8")
+    settings_js = (FRONTEND / "js" / "settings.js").read_text("utf-8")
+
+    assert f'form.append("{PHOTO_FIELD}"' in pet_js, (
+        f'上传字段名不是 "{PHOTO_FIELD}" ✗ —— 后端是 UploadFile = File(...)，'
+        "名字对不上就是 422，而且前端只会说「请求失败（422）」"
+    )
+    assert f'const PHOTO_ACCEPT = "{PHOTO_ACCEPT}"' in settings_js, (
+        "accept 的三个格式被改了 ✗ —— gif / svg 故意不在白名单（会动 / 会带脚本，08 §4）"
+    )
+
+    # ⚠️ 设置页存完要让**卡片自己重读**：少一处，那一个改动就要等刷新页面才看得见 ✓
+    assert 'addEventListener("pet:profile-changed"' in pet_js, (
+        "pet.js 没监听 pet:profile-changed ✗ —— 换完照片 / 改完名字，卡片不会自己变"
+    )
+    dispatched = settings_js.count('dispatchEvent(new CustomEvent("pet:profile-changed"))')
+    assert dispatched == 4, (
+        f"设置页应该在「改名 / 换照片 / 去掉照片 / 换立绘」四处通知卡片，现在只有 {dispatched} 处 ✗ —— "
+        "漏掉的那一处，用户会以为没保存成功"
+    )
+
