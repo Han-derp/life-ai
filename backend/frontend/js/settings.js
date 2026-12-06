@@ -1,6 +1,18 @@
 import { get, post, put } from "./api.js";
 import { THEMES, applyTheme, currentTheme } from "./theme.js";
 import { showToast } from "./utils.js";
+// 照片上传 / 删除走 pet.js：**绝不能**用 api.js 的 post(path, body)（它强制 JSON，
+// 会把 multipart 的 boundary 写死 → 后端 400，见 07 §12 差异 1 第 2 条）。
+import { deletePetPhoto, presetOptions, presetThumbUrl, uploadPetPhoto } from "./pet.js";
+// ---------- 你家的它：照片 / 选角 / 名字（07 §3 v1.4 / §12 差异 1） ----------
+//
+// ⚠️ 三种格式之外一律不收：gif / svg 不是"再小一点就能用"，
+//    而是**会动 / 会带脚本**的东西 —— 在 `accept` 这一步就挡住（08 §4 第 2 条）。
+const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
+
+// 名字上限：卡片那一行放得下的字数，超了会在 .pet-meta 里折行（07 §3）。
+const PET_NAME_MAX = 12;
+
 
 const el = (id) => document.getElementById(id);
 
@@ -370,6 +382,195 @@ async function renderExtraction() {
     el("extract-pending").textContent = pending.pending_messages;
 }
 
+/**
+ * 三选一的卡：**192 档缩略图**（07 §4.1）+ 中文名 + 「现在是它 / 换成它」✓。
+ *
+ * ⚠️ 缩略图必须自带降级：webp 坏了换 png；两级都坏就把 `<img>` 摘掉只留底色 ——
+ *    07 §7 的红线是「绝不显示浏览器破图图标」。
+ */
+function presetCard({ key, name, active, onPick }) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `mode-card${active ? " active" : ""}`;
+    card.dataset.preset = key;
+
+    const thumb = document.createElement("img");
+    thumb.className = "pet-preset-thumb";
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    thumb.decoding = "async";
+    thumb.src = presetThumbUrl(key);
+    thumb.addEventListener("error", () => {
+        if (!thumb.dataset.retried) {
+            thumb.dataset.retried = "1";
+            thumb.src = presetThumbUrl(key).replace(/\.webp$/, ".png");
+            return;
+        }
+        thumb.remove();     // 两级都没了：只留底色，不显示破图
+    });
+
+    const title = document.createElement("strong");
+    title.textContent = name;
+    const note = document.createElement("span");
+    note.className = "mode-line";
+    note.textContent = active ? "现在是它" : "换成它";
+
+    card.append(thumb, title, note);
+    card.addEventListener("click", onPick);
+    return card;
+}
+
+/** 一个按钮干一件慢事：禁用 + 换字 + 失败统一 toast（照片要编码，会慢一秒左右）。 */
+async function withBusy(button, busyText, job) {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = busyText;
+    try {
+        await job();
+    } catch (error) {
+        showToast(error.message, 6000);
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
+    }
+}
+
+
+// ---------- 你家的它：照片 / 选角 / 名字（07 §3 v1.4 / §12 差异 1） ----------
+//
+// ⚠️ 端点还没上线时**整块降级成一句说明**，一个按钮都不渲染 ——
+//    宁可暂时看不到，也不给一个"点了没反应"的按钮（11 §6 的硬约束）。
+//    A 把 `/pet/profile` 挂上之后，这里不用改任何一行就自动点亮。
+async function renderPet() {
+    const box = el("settings-pet");
+    if (!box) return;
+    box.replaceChildren();
+
+    let profile;
+    try {
+        profile = await get("/pet/profile");
+    } catch (error) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent =
+            `读不到宠物配置（${error.message}）。照片和选角要等后端补上 /pet/profile 才会出现。`;
+        box.append(note);
+        return;
+    }
+
+    // 1) 立绘三选一：192 档缩略图，点了立刻换（卡片收 pet:profile-changed 自己重读）
+    const row = document.createElement("div");
+    row.className = "mode-row";
+    for (const preset of presetOptions()) {
+        row.append(presetCard({
+            key: preset.key,
+            name: preset.name,
+            active: preset.key === profile.preset_key,
+            onPick: () => pickPreset(preset.key, profile.preset_key),
+        }));
+    }
+    box.append(row);
+
+    // 2) 名字：留空 = 用立绘自带的名字（后端按空串存，卡片回落到 PRESETS 里的名字）
+    const nameRow = document.createElement("div");
+    nameRow.className = "settings-row";
+    const nameLabel = document.createElement("span");
+    nameLabel.textContent = "名字";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.maxLength = PET_NAME_MAX;
+    nameInput.value = typeof profile.display_name === "string" ? profile.display_name : "";
+    nameInput.placeholder = "留空 = 用立绘自带的名字";
+    const saveName = document.createElement("button");
+    saveName.type = "button";
+    saveName.className = "ghost-button";
+    saveName.textContent = "改名";
+    saveName.addEventListener("click", () => withBusy(saveName, "保存中…", async () => {
+        await put("/pet/profile", { display_name: nameInput.value.trim() });
+        document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+        showToast("名字已保存。", 3500);
+    }));
+    nameRow.append(nameLabel, nameInput, saveName);
+    box.append(nameRow);
+
+    // 3) 照片：48px 头像，**不替立绘**（08 §4 第 1 条）
+    const photoRow = document.createElement("div");
+    photoRow.className = "settings-actions";
+    const hasPhoto = Boolean(profile.photo_url);
+
+    if (hasPhoto) {
+        const preview = document.createElement("img");
+        preview.className = "pet-preset-thumb";
+        preview.alt = "现在的照片";
+        preview.src = profile.photo_url;
+        preview.addEventListener("error", () => preview.remove());   // 文件没了就别显示破图
+        photoRow.append(preview);
+    }
+
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = PHOTO_ACCEPT;
+    fileInput.id = "pet-photo-input";
+    fileInput.hidden = true;
+
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "ghost-button";
+    pick.textContent = hasPhoto ? "换一张照片" : "选一张照片";
+    pick.addEventListener("click", () => fileInput.click());
+
+    fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";        // 同一张图再选一次也要能触发 change
+        if (!file) return;
+        await withBusy(pick, "正在处理…", async () => {
+            await uploadPetPhoto(file);
+            document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+            showToast("照片换好了 —— 今天页卡片左上角就是它。", 4500);
+            await renderPet();
+        });
+    });
+
+    photoRow.append(pick, fileInput);
+
+    if (hasPhoto) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ghost-button";
+        remove.textContent = "去掉照片";
+        remove.addEventListener("click", () => withBusy(remove, "正在去掉…", async () => {
+            await deletePetPhoto();
+            document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+            showToast("照片去掉了，立绘没动。", 4000);
+            await renderPet();
+        }));
+        photoRow.append(remove);
+    }
+
+    box.append(photoRow);
+
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "照片只存在这台电脑上，不会上传到任何服务器。卡片上只当 48px 头像，立绘照旧。";
+    box.append(note);
+}
+
+async function pickPreset(key, currentKey) {
+    if (key === currentKey) {
+        showToast("现在就是它。", 3000);
+        return;
+    }
+    try {
+        await put("/pet/profile", { preset_key: key });
+        document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+        showToast("换好了 —— 卡片上的立绘已经跟着换了。", 4000);
+        await renderPet();
+    } catch (error) {
+        showToast(error.message, 6000);
+    }
+}
+
+
 export async function loadSettings() {
     try {
         const status = await get("/settings");
@@ -379,6 +580,7 @@ export async function loadSettings() {
         renderTheme();
         await renderPersona();
         await renderExtraction();
+        await renderPet();
 
     } catch (error) {
         showToast(error.message, 3800);
