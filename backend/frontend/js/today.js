@@ -1024,6 +1024,9 @@ function bindPomodoro() {
         if (!runningPomodoro) return;
         try {
             await post(`/pomodoro/${runningPomodoro.id}/finish`, {});
+            // 宠物「刚完成」是本地事件，不查后端（06 §2.1）：只有这一行成功才派发，
+            // 「取消」不派发（cancelled 不算完成）。
+            document.dispatchEvent(new CustomEvent("pet:done"));
             showToast("番茄已写入实际时间轴");
             await refreshToday();
         } catch (error) { showToast(error.message, 3800); }
