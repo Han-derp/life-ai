@@ -320,10 +320,12 @@ def test_oversized_constraint_payload_falls_back_without_losing_plan_context(mon
         "list_life_events_for_day",
         lambda local_date: events,
     )
+    from app.services import planning_decision_service
     monkeypatch.setattr(
-        planning_constraints_service,
-        "to_ai_payload",
-        lambda report: {"availability": {"status": "unknown", "reason": "过长" * 5000}},
+        planning_decision_service,
+        "to_ai_priority_payload",
+        lambda ranking: {"candidate_count": 0, "items": [], "truncated": False,
+                         "omitted_count": 0, "untrimmable_detail": "过长" * 5000},
     )
 
     draft = action_plan_ai_service.generate_draft("继续当前任务")

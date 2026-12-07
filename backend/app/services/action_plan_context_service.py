@@ -240,6 +240,7 @@ def _drop_one_planning_constraint_item(payload: dict) -> bool:
 
     paths = (
         (("warnings",), "warnings"),
+        (("priority_ranking", "items"), "priority_candidates"),
         (("schedule", "conflicts"), "schedule_conflicts"),
         (("schedule", "unknown_duration_schedule_ids"), "unknown_duration_schedule_ids"),
         (("deadlines", "milestone_ids"), "milestone_ids"),
@@ -262,6 +263,10 @@ def _drop_one_planning_constraint_item(payload: dict) -> bool:
                 constraints["omitted_items"][omitted_key] = (
                     constraints["omitted_items"].get(omitted_key, 0) + 1
                 )
+                if omitted_key == "priority_candidates":
+                    ranking = constraints.get("priority_ranking", {})
+                    ranking["truncated"] = True
+                    ranking["omitted_count"] = ranking.get("omitted_count", 0) + 1
                 if "omitted" in payload and "planning_constraint_items" in payload["omitted"]:
                     payload["omitted"]["planning_constraint_items"] += 1
                 return True

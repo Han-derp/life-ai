@@ -17,6 +17,7 @@
 
 import json
 import logging
+from copy import deepcopy
 
 from app.core.exceptions import ExternalServiceError
 from app.core.prompt_loader import load_prompt
@@ -31,6 +32,7 @@ from app.services import (
     action_plan_context_service,
     life_event_query_service,
     planning_constraints_service,
+    planning_decision_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,19 +41,67 @@ logger = logging.getLogger(__name__)
 _CONTEXT_CHARS = action_plan_context_service.DEFAULT_CONTEXT_CHAR_BUDGET
 
 
-def _template(message: str) -> ActionPlanDraftResponse:
-    """AI 没成功时的**保底模板** ✓。
+def _compact_planning_constraints_payload(payload: dict, availability) -> dict:
+    """Remove empty/zero detail from the already-typed report before budgeting."""
+    result = deepcopy(payload)
+    if availability.status == "provided":
+        result["unknowns"] = [
+            item for item in result.get("unknowns", [])
+            if item.get("code") != "availability_unknown"
+        ]
+    if not result.get("unknowns"):
+        result.pop("unknowns", None)
+    if not result.get("warnings"):
+        result.pop("warnings", None)
 
-    ⚠️ `source="template"` **必须**带上 ✓ —— 界面会据此写"这是模板" ✓。
-    悄悄冒充 AI 的方案是**不可接受**的 ✗。
-    """
-    return ActionPlanDraftResponse(
+    schedule = result.get("schedule")
+    if isinstance(schedule, dict):
+        if not schedule.get("conflict_count"):
+            schedule.pop("conflicts", None)
+        if not schedule.get("unknown_duration_count"):
+            schedule.pop("unknown_duration_schedule_ids", None)
+    deadlines = result.get("deadlines")
+    if isinstance(deadlines, dict):
+        if not deadlines.get("milestone_count"):
+            deadlines.pop("milestone_ids", None)
+        if not deadlines.get("hierarchy_count"):
+            deadlines.pop("hierarchy", None)
+    active_work = result.get("active_work")
+    if isinstance(active_work, dict):
+        if not active_work.get("running_pomodoro_count"):
+            active_work.pop("running_pomodoros", None)
+        if not active_work.get("active_step_count"):
+            active_work.pop("active_step_ids", None)
+
+    omitted = result.get("omitted_items")
+    if isinstance(omitted, dict):
+        result["omitted_items"] = {key: value for key, value in omitted.items() if value}
+    return result
+
+
+def _template(
+    message: str,
+    *,
+    availability=None,
+    ranked_candidate_count: int = 0,
+) -> ActionPlanDraftResponse:
+    """Return an honest fallback template with the same deterministic assessment."""
+    plan = ActionPlanCreate(
         title=(message.strip()[:80] or "下一步"),
         reason="AI 这次没有生成成功，这是保底模板 —— 你可以直接改，或者重试一次。",
         minimum_plan="先完成最小的一步",
         fallback_plan="如果状态不好，先投入 15 分钟，然后停下来",
         steps=[ActionStep(title="明确下一步，然后开始", minutes=15, priority="high")],
+    )
+    if availability is None:
+        availability = planning_decision_service.parse_user_availability(message)
+    assessment = planning_decision_service.build_planning_assessment(
+        plan, availability, ranked_candidate_count=ranked_candidate_count
+    )
+    return ActionPlanDraftResponse(
+        **plan.model_dump(),
         source="template",
+        planning_assessment=assessment,
     )
 
 
@@ -62,6 +112,8 @@ def generate_draft(message: str) -> ActionPlanDraftResponse:
     deterministic constraint analysis. Constraint-analysis failure is explicit
     in the payload but does not discard an otherwise usable plan context.
     """
+    availability = planning_decision_service.parse_user_availability(message)
+    ranked_candidate_count = 0
     try:
         today_context = get_today_context()
     except Exception:  # noqa: BLE001 - state failure must not block template/AI fallback
@@ -113,6 +165,28 @@ def generate_draft(message: str) -> ActionPlanDraftResponse:
                     timezone_name=today_context.get("timezone"),
                 )
                 constraint_payload = planning_constraints_service.to_ai_payload(report)
+                # Availability is accepted only from explicit wording in this
+                # request; it is never inferred from calendar gaps.
+                constraint_payload["availability"] = availability.model_dump(mode="json")
+                try:
+                    ranking = planning_decision_service.rank_planning_candidates(
+                        events, now=today_context.get("now")
+                    )
+                    priority_payload = planning_decision_service.to_ai_priority_payload(ranking)
+                    ranked_candidate_count = ranking.candidate_count
+                    constraint_payload["priority_ranking"] = priority_payload
+                except Exception:  # noqa: BLE001 - ranking failure must not discard constraints
+                    logger.warning("行动计划：确定性候选排序失败", exc_info=True)
+                    constraint_payload["priority_ranking"] = {
+                        "available": False,
+                        "candidate_count": 0,
+                        "items": [],
+                        "truncated": False,
+                        "omitted_count": 0,
+                    }
+                constraint_payload = _compact_planning_constraints_payload(
+                    constraint_payload, availability
+                )
                 constraints_available = True
             except Exception:  # noqa: BLE001 - constraint failure must not discard plan context
                 logger.warning(
@@ -183,9 +257,16 @@ def generate_draft(message: str) -> ActionPlanDraftResponse:
     except (ExternalServiceError, ValueError, TypeError) as exc:
         # ⚠️ 只吞**这几种** ✓ —— 别的 bug 要让它们炸出来 ✗
         logger.warning("行动计划生成失败，回退保底模板：%s", exc)
-        return _template(message)
+        return _template(message, availability=availability, ranked_candidate_count=ranked_candidate_count)
     except KeyError as exc:
         logger.warning("行动计划生成结果字段缺失，回退保底模板：%s", exc)
-        return _template(message)
+        return _template(message, availability=availability, ranked_candidate_count=ranked_candidate_count)
 
-    return ActionPlanDraftResponse(**plan.model_dump(), source="ai")
+    assessment = planning_decision_service.build_planning_assessment(
+        plan, availability, ranked_candidate_count=ranked_candidate_count
+    )
+    return ActionPlanDraftResponse(
+        **plan.model_dump(),
+        source="ai",
+        planning_assessment=assessment,
+    )

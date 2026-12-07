@@ -1,5 +1,7 @@
 from pydantic import BaseModel, Field
 
+from app.schemas.planning_decision import PlanningAssessment
+
 #: 七种「卡在哪」✓ —— 和 `AI_COMPANION_REDESIGN.md` / `ACTION_CENTER_MVP.md` 一致 ✓。
 #: 模型必须从这七个里选一个 ✓（选不出来就留着 null ✗，不要瞎猜 ✓）。
 BLOCKING_TYPES = (
@@ -128,3 +130,5 @@ class ActionPlanDraftResponse(ActionPlanCreate):
     """
 
     source: str = Field(default="ai", pattern="^(ai|template)$")
+    # Deterministic post-generation assessment; response-only and never persisted.
+    planning_assessment: PlanningAssessment | None = None
