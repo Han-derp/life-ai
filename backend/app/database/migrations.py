@@ -1096,6 +1096,51 @@ WHERE status NOT IN ('draft', 'cancelled');
 """
 
 
+# 020：**宠物形象配置** ✓（W4-5，`03` §3）。
+#
+# ⚠️ 单用户、**只有一行** ✓ —— `id INTEGER PRIMARY KEY CHECK (id = 1)`：
+# 这个项目没有登录、没有 user_id（`02` Q1），加一个恒为 1 的字段只会让每条查询
+# 多一个白写的条件 ✓。
+#
+# ⚠️ **没有 `current_state`** ✗：状态是**此刻算出来的**（番茄在跑 / 日程进行中 /
+# 刚完成 / 现在几点）✓ —— 落库就会变成"库里写着专注、实际番茄早结束了"的假事实 ✓
+# （`02` Q5 / `06` §0）。那正是这个项目最忌讳的东西 ✓。
+#
+# ⚠️ `photo_ref` 存的是 `storage/pets/` 下的**文件名**，不是 URL ✓ ——
+# 响应里由 `pet_service` 拼成 `/pets/<文件名>`（`photo_url`）；
+# `photo_ref` **不对外**（A 2026-12-08 定，前端读它只会得到 `undefined`）。
+#
+# `display_name` 用**空串**表示"用立绘自带的名字" ✓（不是 NULL ——
+# 前端留空时提交的就是 `""`，原样存、原样读，语义只有一种 ✓）。
+#
+# `personality_key` 与 `preset_key` **固定 1:1** ✓，由服务层按预设反查写入
+# （客户端请求体里没有这个字段 ✓，`01` §2.1）。
+MIGRATION_020 = """
+CREATE TABLE IF NOT EXISTS pet_profiles (
+    id INTEGER PRIMARY KEY
+        CHECK (id = 1),
+
+    preset_key TEXT NOT NULL
+        DEFAULT 'nuomi'
+        CHECK (preset_key IN ('nuomi', 'tiaotiao', 'xiaodeng')),
+
+    personality_key TEXT NOT NULL
+        DEFAULT 'gentle'
+        CHECK (personality_key IN ('gentle', 'lively', 'strict')),
+
+    personality_text TEXT,
+
+    display_name TEXT NOT NULL DEFAULT ''
+        CHECK (length(display_name) <= 12),
+
+    photo_ref TEXT,
+
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
 # 017：番茄的「暂停」是**正交**于旧 session 状态的一维 ✓ —— 不重建表 ✓。
 #
 # 为什么加 `focus_seconds` / `elapsed_seconds`（2026-10-05 第二轮 ✓）：
@@ -1141,6 +1186,7 @@ _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (17, MIGRATION_017),
     (18, MIGRATION_018),
     (19, MIGRATION_019),
+    (20, MIGRATION_020),
 )
 
 

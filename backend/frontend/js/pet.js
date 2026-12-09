@@ -38,11 +38,36 @@ const PRESETS = {
 // 卡上标签（07 §8）。`paused` / `in_schedule` 也落在 focus：只换标签不换图（06 §2.2）。
 const LABELS = { idle: "待机中", focus: "在陪你专注", done: "刚完成", rest: "休息一下" };
 
+// 状态气泡（07 §3 v1.5）：照片不会换姿势，四态就靠这句话说清。
+// ⚠️ 只在「照片当形象」时显示 —— 用预设立绘的用户看不到它（立绘本身就有四态）。
+const SAY = {
+    idle: "待机中，我在这儿等你回来呀",
+    done: "刚陪你走完一轮，辛苦了，歇口气吧",
+    rest: "夜深啦，要早点睡哦",
+};
+
+/**
+ * 气泡里的那一句。`focus` 要多一个"还剩几分钟"—— 数字来自番茄的**原始事实**
+ * （`planned_minutes` / `focus_seconds`），不是缓存里存好的结论（红线 3）。
+ */
+function sayText(state) {
+    if (state === "focus") {
+        const minutes = remainingMinutes();
+        return minutes === null
+            ? "我陪着你专注，加油"
+            : `我陪着你专注，还剩 ${minutes} 分钟，加油`;
+    }
+    return SAY[state] ?? SAY.idle;
+}
+
 // 去抖四个值：**各只出现一处**，要调只改这里，不改判定顺序（06 §4）
 const POLL_MS = 5000;
 const MIN_HOLD_MS = 3000;
 const SWITCH_GAP_MS = 3000;
-const DONE_WINDOW_MS = 8000;
+// `done` 窗口 **10 秒**：A 2026-12-08 书面定 `just_completed` = 10 秒，本地窗口对齐同一值
+// —— 两套口径同窗，`/pet/appearance` 上线后 8–10 秒那一段不会一边说 done、一边说 idle。
+// 原值 8 秒（06 §2.1 第 3 周定稿）。要回退只改这一处，判定顺序不动。
+const DONE_WINDOW_MS = 10000;
 
 // 两个事实端点 60 秒缓存：5 秒轮询的是"缓存里的结论"，不是网络（06 §6）
 const FACTS_TTL_MS = 60000;
@@ -56,7 +81,8 @@ const REST_WINDOW = { startHour: 23, endHour: 6 };
 // 06 §2.2 / §5 的现行口径写好，不用返工。
 const APPEARANCE_URL = null;
 
-// 照片（08 §4 / 03 §2）：**只用来显示** —— 不参与状态、不参与选角、不发给任何模型。
+// 照片（07 §3 v1.5 / 08 §3.1）：有照片时**它就是卡片上的形象**（`.pet-art` 的 src）——
+// 但仍不参与状态、不参与选角、不发给任何模型；四态由 `.pet-say` 气泡说清。
 // A 的 `GET/PUT /pet/profile` 与 `POST/DELETE /pet/profile/photo` 若还没上线，
 // 下面几处请求全部走 catch：卡片行为与 v1.3 完全一致（只显示立绘、不留空框）。
 const PROFILE_URL = "/pet/profile";
@@ -77,9 +103,20 @@ let ui = null;
 let presetKey = "nuomi";
 let remoteState = null;
 let photoUrl = null;                 // 上一次成功显示的 photo_url（避免每轮轮询重设 src）
+let photoAsArt = false;              // 有照片 = 它**就是**卡片上的形象（07 §3 v1.5）
+let traitText = "";                  // 用户自填的性格（personality_text，v1.6）—— 只做展示
 
-// 事实缓存：只存"有没有在专注"，不存状态本身 —— 状态永远是算出来的（红线 3）
-let facts = { pomodoro: false, ongoing: false, at: Number.NEGATIVE_INFINITY };
+// 事实缓存：只存"有没有在专注"，不存状态本身 —— 状态永远是算出来的（红线 3）。
+// 番茄的 `plannedMinutes` / `focusSeconds` 也**只存原始数字**：气泡里那句
+// "还剩 12 分钟"由 `remainingMinutes()` 现算，缓存里不放"还剩几分钟"这个结论。
+let facts = {
+    pomodoro: false,
+    ongoing: false,
+    plannedMinutes: null,
+    focusSeconds: 0,
+    paused: false,
+    at: Number.NEGATIVE_INFINITY,
+};
 let stale = false;
 
 // 展示 / 切换计时全用 performance.now()：单调，不受用户改系统时间影响
@@ -105,6 +142,9 @@ async function loadFacts(force) {
             pomodoro: Boolean(session),
             // 只看 `time_status === "ongoing"`；没有 end_at 的日程永远不会 ongoing
             ongoing: Array.isArray(schedule) && schedule.some((item) => item.time_status === "ongoing"),
+            plannedMinutes: session?.planned_minutes ?? null,
+            focusSeconds: session?.focus_seconds ?? 0,
+            paused: Boolean(session?.paused),
             at: Date.now(),
         };
         return true;
@@ -115,6 +155,20 @@ async function loadFacts(force) {
         console.debug("[pet] 状态事实拉取失败，保持当前状态", error);
         return false;
     }
+}
+
+/**
+ * 气泡里那句「还剩 N 分钟」的数字，**现算**（缓存只存后端原始数字）。
+ * 与 `today.js` 的秒表同一口径：`planned_minutes * 60 - (focus_seconds + 已过秒数)`，
+ * 暂停时秒表停住，只认后端给的 `focus_seconds`。
+ * 返回 null = 没有番茄（此时气泡根本不会走到 focus 分支）。
+ */
+function remainingMinutes() {
+    if (!facts.pomodoro || facts.plannedMinutes === null) return null;
+    const planned = facts.plannedMinutes * 60;
+    const elapsed = facts.focusSeconds + (facts.paused ? 0 : (Date.now() - facts.at) / 1000);
+    // 后端不会自动结束超时的番茄（06 §3 第 2 条）：到点后别显示"还剩 0 分钟"
+    return Math.max(1, Math.ceil((planned - elapsed) / 60));
 }
 
 // 只有 APPEARANCE_URL 非空时才会真的发请求；现在恒为 null（端点不存在）。
@@ -194,6 +248,7 @@ function render() {
     ui.figure.dataset.state = current;
     ui.state.dataset.state = current;
     ui.state.textContent = LABELS[current] ?? LABELS.idle;
+    renderSay();
     void syncArt(current);
 }
 
@@ -236,6 +291,9 @@ async function resolveArt(state) {
 }
 
 async function syncArt(state) {
+    // 照片当形象时 `.pet-art` 的 src 归 `applyPhoto()` 管：这里必须让位，
+    // 否则 5 秒一轮的轮询会把照片换回预设立绘（用户看到的就是"照片闪一下又没了"）。
+    if (photoAsArt) return;
     const url = await resolveArt(state);
     if (!ui || state !== current) return;   // 期间又切了，别把旧图贴上去
     if (!url) {
@@ -256,36 +314,93 @@ async function preloadArt() {
     await Promise.all(STATES.map((state) => resolveArt(state)));
 }
 
-/* ---------- 3.5 照片：只显示，不进状态机（07 §3 v1.4 / 08 §4） ----------
+/* ---------- 3.5 照片：它就是卡片上的形象（07 §3 v1.5 / 08 §3.1） ----------
  *
- * ⚠️ 三条硬约束（08 §4）：
- *   1. 照片**不替换立绘** —— `.pet-art` 一直在，照片只是 48px 头像；
- *   2. 照片**不影响状态 / 选角** —— 挂掉时卡片与"没有照片"时一模一样；
- *   3. 照片**不发给任何模型** —— 这里只有 `<img src>`，没有任何 base64。
+ * ⚠️ 2026-12-09 起口径变了：有照片时 `.pet-art` 的 src **直接换成 `photo_url`** ——
+ *    用户自己那只站到立绘的位置上，不再只是 48px 小头像。
+ *
+ * 为什么当初不敢换、现在又换了：照片没有四种姿势 ⇒ 四态**看不见了** ✗。
+ * 所以换的同时必须补 `.pet-say` 那句状态气泡（在 `.pet-meta` 里），
+ * 否则「在专注」和「待机」在照片上一模一样 —— 只能靠猜。
+ *
+ * 仍然不变的三条（08 §4）：
+ *   1. 照片**不参与状态判定、不参与选角** —— `preset_key` 只由设置页三选一决定；
+ *   2. 照片**不发给任何模型** —— 这里只有 `<img src>`，没有任何 base64；
+ *   3. 去掉照片就回立绘 —— 摘掉 `.pet-figure.is-photo`，再走 webp → png → 灰底三级链。
+ *
+ * ⚠️ 2026-12-09 补第 4 条（v1.6）：性格（`personality_text`）是**用户自己打的字**，
+ *    不是从照片里"认"出来的 —— 这里不做品种 / 情绪 / 性格识别，一个字节都不分析（`08` §2）。
  *
  * ⚠️ `GET /pet/profile` 与 `POST/DELETE /pet/profile/photo` 是 **A** 的端点（11 §5）。
- *   还没上线时这里必然 404 —— 所以失败只打一条 `console.debug`，卡片保持 v1.3 的
- *   样子（`.pet-photo` 一直 `hidden`），**不出现空框、不出现死按钮**。
+ *   还没上线时这里必然 404 —— 所以失败只打一条 `console.debug`，卡片保持预设立绘，
+ *   **不出现空框、不出现破图图标、不出现死按钮**。
  */
 
-/** 有照片 → 亮起 48px 头像；没照片 → 回到 `hidden`（尺寸为 0，不占位）。 */
+/** 有照片 → 照片当形象 + 气泡；没照片 → 回预设立绘（三级降级照旧）。 */
 function applyPhoto(url) {
-    if (!ui?.photo) return;
+    if (!ui) return;
 
-    const next = typeof url === "string" ? url : "";
+    const next = typeof url === "string" ? url.trim() : "";
     if (next === photoUrl) return;      // 轮询里反复设同一个 src 会重新解码
 
     photoUrl = next;
-    if (!next) {
+    setPhotoAsArt(Boolean(next));
+}
+
+function setPhotoAsArt(enabled) {
+    photoAsArt = enabled;
+    ui.figure.classList.toggle("is-photo", enabled);
+
+    // 48px 小头像**停用**：照片已经是形象本身，再显示一张就是同一个东西放两遍。
+    // 元素留着不删 —— 删 DOM 要同步改契约测试与 `07` §3。
+    if (ui.photo) {
         ui.photo.hidden = true;
         ui.photo.removeAttribute("src");
-        ui.meta?.classList.remove("has-photo");
+    }
+    ui.meta?.classList.remove("has-photo");
+
+    if (!enabled) {
+        void syncArt(current);          // 回立绘：仍走 webp → png → 灰底三级链
+        renderSay();
         return;
     }
 
-    ui.photo.src = next;
-    ui.photo.hidden = false;
-    ui.meta?.classList.add("has-photo");
+    ui.figure.classList.remove("is-fallback");
+    ui.art.hidden = false;
+    if (ui.art.getAttribute("src") !== photoUrl) ui.art.src = photoUrl;
+    renderSay();
+}
+
+function renderSay() {
+    if (!ui?.say) return;
+
+    // 用预设立绘的用户：立绘本身就有四态，这句话是多余的 → 保持 hidden（与 v1.4 一致）
+    if (!photoAsArt) {
+        ui.say.hidden = true;
+        if (ui.say.textContent) ui.say.textContent = "";
+        clearTrait();
+        return;
+    }
+
+    const text = sayText(current);
+    if (ui.say.textContent !== text) ui.say.textContent = text;
+    ui.say.hidden = false;
+
+    // 性格角标（07 §3 v1.6）：用户自己打的字，钉在气泡右上角（CSS `::after` + `attr()`，
+    // **不新增节点、不占卡片高度**）。空串 = 用户没填 → 角标不出现。
+    if (traitText) {
+        ui.say.dataset.trait = traitText;
+        ui.say.title = traitText;      // 角标只放得下一小截，悬停看全文
+    } else {
+        clearTrait();
+    }
+}
+
+/** 摘掉角标。删 `data-trait` 而不是把它设成空串 —— 空串也会命中 `[data-trait]` 选择器。 */
+function clearTrait() {
+    if (!ui?.say) return;
+    delete ui.say.dataset.trait;
+    ui.say.removeAttribute("title");
 }
 
 /** `display_name` / `preset_key` / `photo_url` 一次拿全（03 §2），逐个字段容错。 */
@@ -305,7 +420,14 @@ function applyProfile(data) {
     // 留空 = 用立绘自带的名字（用户可以在设置页把自定义名清掉）
     if (ui) ui.name.textContent = displayName || PRESETS[presetKey].name;
 
+    // 性格（v1.6）：**用户自己打的字**，不是 `personality_key`（那个由预设反查、恒三个值）。
+    // 它只在"照片当形象"时才显示成气泡右上角的小角标 —— 预设立绘的性格是画在脸上的。
+    traitText = typeof data.personality_text === "string" ? data.personality_text.trim() : "";
+
     applyPhoto(data.photo_url);
+    // 只改了性格（照片没变）时 `applyPhoto()` 会早退（同一个 src 不重设），
+    // 所以这里必须自己刷一次角标 —— 否则"保存了性格但卡片没变化"。
+    renderSay();
 }
 
 async function loadProfile() {
@@ -352,6 +474,8 @@ async function refresh({ force = false } = {}) {
         ui.state.classList.toggle("is-stale", stale);
         if (!ok) return;    // 保持当前图 + 灰标签，不回退成 idle
         planSwitch(computeState());
+        // 状态没变也要刷新气泡：专注那句「还剩 N 分钟」每分钟都要变（07 §3 v1.5）
+        renderSay();
     } finally {
         inFlight = false;
         if (queuedForce) {
@@ -389,9 +513,10 @@ export function initPet() {
     const name = card?.querySelector(".pet-name");
     const state = card?.querySelector(".pet-state");
     const mood = card?.querySelector(".pet-mood");
+    const say = card?.querySelector(".pet-say");
     if (!card || !figure || !art || !name || !state || !mood) return;
 
-    ui = { card, figure, art, meta, photo, name, state, mood };
+    ui = { card, figure, art, meta, photo, name, state, mood, say };
 
     // `data-preset` **只挂在 .pet-figure 上**（一处真值）；值用 preset_key，
     // 不是 personality_key、不是中文名（07 §3 第 3 条）。默认 nuomi。
@@ -405,6 +530,14 @@ export function initPet() {
     // 否则进页面要先看 3 秒 idle 才切到真实状态（一次可见的闪烁）。
     shownAt = performance.now() - MIN_HOLD_MS;
     bindPause();
+
+    // 照片挂了（文件被删 / 换了机器只拷了 DB）：退回立绘 —— 浏览器破图图标一律不许出现
+    //（07 §7 第 3 级同样适用于照片位；`.pet-art` 的 error 只可能是照片，立绘都先 probe 过）。
+    art.addEventListener("error", () => {
+        if (!photoAsArt) return;
+        photoUrl = "";
+        setPhotoAsArt(false);
+    });
 
     document.addEventListener("pet:done", () => {
         // 刚完成是**事件**：立即给反馈，但仍受"切换间隔 ≥3 秒"约束（06 §2.1）
@@ -476,7 +609,8 @@ async function shrinkPhoto(file) {
     bitmap.close?.();
 
     // 质量阶梯 0.9 → 0.8 → 0.7：只降不升；最后一档仍超标也照样发，
-    // 交给后端的 2MB 闸门（前端 300KB 只是"发得动"，不是安全边界）。
+    // 交给后端的 5MB 闸门（前端 300KB 只是"发得动"，不是安全边界 ——
+    // 后端 `pet_service.MAX_PHOTO_BYTES` = 5MB，长边硬闸 2048px）。
     for (const quality of [0.9, 0.8, 0.7]) {
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
         if (blob && (blob.size <= PHOTO_MAX_BYTES || quality === 0.7)) return blob;
@@ -484,7 +618,7 @@ async function shrinkPhoto(file) {
     throw new Error("这张图压不动，换一张试试");
 }
 
-/** 上传：成功返回后端的 `{ photo_ref, photo_url }`，本页立刻亮起来。 */
+/** 上传：只认后端的 `{ photo_url }`（A 2026-12-08 明确**不返回** `photo_ref`），本页立刻亮起来。 */
 export async function uploadPetPhoto(file) {
     const blob = await shrinkPhoto(file);
     const form = new FormData();

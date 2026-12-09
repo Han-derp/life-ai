@@ -45,10 +45,12 @@ EXPECTED_TABLES = {
     "tag_suggestions",
     "action_plans",
     "action_plan_steps",
+    # W4-5 宠物形象（020）
+    "pet_profiles",
 }
 
-# 每次新增 migration 都要同步这里（S8 起 7；012 起 12；…；016 起 16；017 起 17；018 起 18；019 起 19）。
-EXPECTED_SCHEMA_VERSION = 19
+# 每次新增 migration 都要同步这里（S8 起 7；012 起 12；…；018 起 18；019 起 19；020 起 20）。
+EXPECTED_SCHEMA_VERSION = 20
 
 
 def check_database():

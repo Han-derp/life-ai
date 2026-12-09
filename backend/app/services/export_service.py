@@ -20,6 +20,7 @@ from pathlib import Path
 
 from app.database.connection import get_connection
 from app.services import image_service
+from app.services import pet_service
 
 #: 导出时**排除**的表：纯派生，能重建。
 DERIVED_TABLES = ("memory_fts", "sqlite_sequence")
@@ -34,12 +35,14 @@ _README = """这是 life-ai 的备份。
 
   app.db     —— 你全部的记忆与生活数据（SQLite）
   images/    —— 你发过的图片
+  pets/      —— 宠物的那张照片（没有用过照片时这个目录是空的）
 
 怎么恢复：
   1. 停掉后端
   2. 用这里的 app.db 覆盖 backend/storage/app.db
   3. 把 images/ 放回 backend/storage/images/
-  4. 重启后端
+  4. 把 pets/ 放回 backend/storage/pets/（旧备份里可能没有这个目录 —— 那就是"没有照片"，不影响启动）
+  5. 重启后端
 
 ⚠️ 这个包里**没有** .env —— API Key 请重新填一次（设置页里填）。
 """
@@ -125,6 +128,13 @@ def write_backup_zip(dest: Path | None = None) -> Path:
                 for path in sorted(images.iterdir()):
                     if path.is_file():
                         bundle.write(path, f"images/{path.name}")
+            # 宠物照片（W4-5）：只有一张，但它在 `storage/pets/` 而不是 `images/`
+            # —— 漏了它，"换台机器恢复"之后宠物会变回没照片的样子 ✗
+            pets = Path(pet_service.PETS_DIR)
+            if pets.exists():
+                for path in sorted(pets.iterdir()):
+                    if path.is_file():
+                        bundle.write(path, f"pets/{path.name}")
             bundle.writestr("README.txt", _README)
 
     return target_zip
