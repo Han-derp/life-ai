@@ -19,6 +19,7 @@ from app.database.bootstrap import bootstrap_database
 from app.scheduler.runner import start_scheduler, stop_scheduler
 from app.services.image_service import IMAGES_DIR
 from app.services.memory_service import backfill_search_index
+from app.services.pet_service import PETS_DIR
 
 
 @asynccontextmanager
@@ -107,6 +108,14 @@ FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
 # ⚠️ 必须在 "/" 之前挂载：那个挂载会把任何没被更早匹配到的路径吃掉。
 IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/images", StaticFiles(directory=str(IMAGES_DIR)), name="images")
+
+# 宠物照片（W4-5）：`storage/pets/<uuid>.<ext>`，库里只存文件名。
+# ⚠️ 同样在 "/" 之前挂载；⚠️ **不进 `PUBLIC_PATHS`**（A 2026-12-08）——
+# 同源 <img> 会自动带 life_ai_pass Cookie，不需要公开。
+# 设了密码又没登录时这里返回登录跳转 → 浏览器显示破图（`.pet-photo` 只在
+# `photo_url` 非空时亮起，正常路径遇不到；真遇到了刷新一次页面就带着 Cookie 了）。
+PETS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/pets", StaticFiles(directory=str(PETS_DIR)), name="pets")
 
 if FRONTEND_DIR.exists():
     app.mount(

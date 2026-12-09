@@ -31,6 +31,28 @@
 
     <main>
         <section id="today-view" class="view active">
+            <section class="pet-card" aria-label="宠物形象">
+                <div class="pet-figure" data-state="idle" data-preset="nuomi">
+                    <img class="pet-art" src="/assets/pets/nuomi/nuomi_idle_0_384.webp"
+                         width="120" height="120" alt="" decoding="async">
+                </div>
+                <div class="pet-meta">
+                    <!-- 照片位（07 §3 v1.5）：**有照片时照片就是卡片上的形象本身**
+                         （`js/pet.js` 把 `.pet-art` 的 src 换成 `photo_url`），
+                         所以这个 48px 小头像**停用**（恒 hidden）。元素留着不删 ——
+                         删 DOM 要同步改契约测试与 `07` §3。
+                         src 空着不写占位图 —— 写了就会先发一次请求再被替换。 -->
+                    <img class="pet-photo" src="" alt="你家的它" width="48" height="48"
+                         decoding="async" hidden>
+                    <div class="pet-name">糯米</div>
+                    <div class="pet-state" data-state="idle">待机中</div>
+                    <!-- 状态气泡（07 §3 v1.5）：**只在用照片当形象时出现** ——
+                         照片不会换姿势，四态就靠这句话说清（待机 / 专注还剩几分钟 /
+                         刚完成 / 夜深）。默认 hidden：用预设立绘的用户看不到它。 -->
+                    <p class="pet-say" hidden></p>
+                    <p class="pet-mood"></p>
+                </div>
+            </section>
             <!-- 站内提醒 ✓（2026-10-05 第三轮 ✓）——
                  ⚠️ 只做**站内** ✗：关掉浏览器之后的通知是另一个交付能力 ✓（用户明确划的边界）。
                  内容是**算出来的** ✓（过期的 DDL / 今天到期的 / 跑太久的步骤），
@@ -505,6 +527,18 @@
                     </div>
                     <div id="settings-theme" class="settings-mode"></div>
                     <p class="muted">只影响观感，不影响任何功能。存在本机浏览器里。</p>
+                </section>
+
+                <section class="panel wide-panel">
+                    <div class="panel-header">
+                        <div><div class="eyebrow">PET</div><h2>你家的它</h2></div>
+                    </div>
+                    <p class="muted">
+                        立绘是她的角色，照片是<strong>你的所有权</strong> —— 有照片时
+                        <strong>照片就是卡片上的形象</strong>，四种状态靠旁边那句气泡说明；
+                        它是什么性格，用自己照片时<strong>你说了算</strong>（预设立绘的性格是固定的）。
+                    </p>
+                    <div id="settings-pet" class="settings-mode"></div>
                 </section>
 
                 <section class="panel wide-panel">

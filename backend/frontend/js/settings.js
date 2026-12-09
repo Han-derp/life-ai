@@ -1,6 +1,28 @@
 import { get, post, put } from "./api.js";
 import { THEMES, applyTheme, currentTheme } from "./theme.js";
 import { showToast } from "./utils.js";
+// 照片上传 / 删除走 pet.js：**绝不能**用 api.js 的 post(path, body)（它强制 JSON，
+// 会把 multipart 的 boundary 写死 → 后端 400，见 07 §12 差异 1 第 2 条）。
+import { deletePetPhoto, presetOptions, presetThumbUrl, uploadPetPhoto } from "./pet.js";
+// ---------- 你家的它：照片 / 选角 / 名字（07 §3 v1.5 / §12 差异 1） ----------
+//
+// ⚠️ 2026-12-09：照片**不再只是 48px 头像**，它就是卡片上的形象（`08` §3.1）。
+//
+// ⚠️ 三种格式之外一律不收：gif / svg 不是"再小一点就能用"，
+//    而是**会动 / 会带脚本**的东西 —— 在 `accept` 这一步就挡住（08 §4 第 2 条）。
+const PHOTO_ACCEPT = "image/jpeg,image/png,image/webp";
+
+// 名字上限：卡片那一行放得下的字数，超了会在 .pet-meta 里折行（07 §3）。
+const PET_NAME_MAX = 12;
+
+// 性格上限：与后端 `PERSONALITY_TEXT_MAX`（`app/schemas/pet_profile.py`）**同值** ——
+// 两边不同的话，用户在输入框里能打满 200 字、保存却 422 ✗（而且是保存之后才知道）。
+const PET_TRAIT_MAX = 200;
+
+// 常见宠物性格，只作 **datalist 输入建议**，不是枚举：用户想写什么就写什么（后端只限长度）。
+// ⚠️ 别把它做成"三选一"—— 预设立绘的性格才是固定的（温柔 / 活泼 / 严格，`01` §2.1）。
+const PET_TRAIT_HINTS = ["温柔黏人", "活泼好动", "高冷傲娇", "憨憨贪吃", "胆小怕生", "独立话少"];
+
 
 const el = (id) => document.getElementById(id);
 
@@ -266,6 +288,36 @@ async function renderPersona() {
     box.append(row);
 }
 
+// ---------- 通用卡片：`.mode-card` 那一块（外观 / 今后任何"二选一"都用它） ----------
+
+/**
+ * 「一张卡 + 名字 + 一行说明 + 点它就选它」—— 外观用的就是它 ✓。
+ *
+ * ⚠️ **2026-12-08 补回**：这个定义在一次"清理基线"里被整段删掉了，
+ *    而 `renderTheme()` 还在调它 ✗ → 打开设置页时抛 `ReferenceError` →
+ *    `loadSettings()` 的 try/catch 接住 → **排在它后面的三块面板一行都没跑** ✗
+ *    （`renderPersona()` / `renderExtraction()` / `renderPet()`）。
+ *
+ *    真机表现：设置页「外观」「你家的它」两块**空壳**、一个按钮都没有，
+ *    只有控制台才看得到 `modeCard is not defined` —— 正是
+ *    `tests/test_frontend_contracts.py` 第 9 组要盯的那一类静默失效 ✓。
+ */
+function modeCard({ name, hint, active, onPick }) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `mode-card${active ? " active" : ""}`;
+
+    const title = document.createElement("strong");
+    title.textContent = name;
+    const note = document.createElement("span");
+    note.className = "mode-line";
+    note.textContent = hint;
+    card.append(title, note);
+
+    card.addEventListener("click", onPick);
+    return card;
+}
+
 // ---------- 外观 ----------
 //
 // 两个主题，切换即时生效 ✓（只改观感，不动任何功能 ✓）。
@@ -370,19 +422,306 @@ async function renderExtraction() {
     el("extract-pending").textContent = pending.pending_messages;
 }
 
-export async function loadSettings() {
-    try {
-        const status = await get("/settings");
-        renderStatus(status);
-        renderTiers(status);
-        renderPassword(status);
-        renderTheme();
-        await renderPersona();
-        await renderExtraction();
+/**
+ * 三选一的卡：**192 档缩略图**（07 §4.1）+ 中文名 + 「现在是它 / 换成它」✓。
+ *
+ * ⚠️ 缩略图必须自带降级：webp 坏了换 png；两级都坏就把 `<img>` 摘掉只留底色 ——
+ *    07 §7 的红线是「绝不显示浏览器破图图标」。
+ */
+function presetCard({ key, name, active, onPick }) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `mode-card${active ? " active" : ""}`;
+    card.dataset.preset = key;
 
+    const thumb = document.createElement("img");
+    thumb.className = "pet-preset-thumb";
+    thumb.alt = "";
+    thumb.loading = "lazy";
+    thumb.decoding = "async";
+    thumb.src = presetThumbUrl(key);
+    thumb.addEventListener("error", () => {
+        if (!thumb.dataset.retried) {
+            thumb.dataset.retried = "1";
+            thumb.src = presetThumbUrl(key).replace(/\.webp$/, ".png");
+            return;
+        }
+        thumb.remove();     // 两级都没了：只留底色，不显示破图
+    });
+
+    const title = document.createElement("strong");
+    title.textContent = name;
+    const note = document.createElement("span");
+    note.className = "mode-line";
+    note.textContent = active ? "现在是它" : "换成它";
+
+    card.append(thumb, title, note);
+    card.addEventListener("click", onPick);
+    return card;
+}
+
+/** 一个按钮干一件慢事：禁用 + 换字 + 失败统一 toast（照片要编码，会慢一秒左右）。 */
+async function withBusy(button, busyText, job) {
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = busyText;
+    try {
+        await job();
+    } catch (error) {
+        showToast(error.message, 6000);
+    } finally {
+        button.disabled = false;
+        button.textContent = label;
+    }
+}
+
+
+// ---------- 你家的它：照片 / 选角 / 名字（07 §3 v1.5 / §12 差异 1） ----------
+//
+// ⚠️ 端点还没上线时**整块降级成一句说明**，一个按钮都不渲染 ——
+//    宁可暂时看不到，也不给一个"点了没反应"的按钮（11 §6 的硬约束）。
+//    A 把 `/pet/profile` 挂上之后，这里不用改任何一行就自动点亮。
+async function renderPet() {
+    const box = el("settings-pet");
+    if (!box) return;
+    box.replaceChildren();
+
+    let profile;
+    try {
+        profile = await get("/pet/profile");
+    } catch (error) {
+        const note = document.createElement("p");
+        note.className = "muted";
+        note.textContent =
+            `读不到宠物配置（${error.message}）。选角 / 改名 / 照片都走 /pet/profile —— ` +
+            "确认后端在跑、这个浏览器已经登录过，再刷新这一页。";
+        box.append(note);
+        return;
+    }
+
+    // 有照片 = 卡片上显示的是**照片本身**（07 §3 v1.5）。这一个开关决定下面三件事：
+    // 备用立绘那句提示、性格输入框出不出、照片行的按钮文案。
+    const hasPhoto = Boolean(profile.photo_url);
+
+    // ⚠️ 有照片时卡片上显示的是**照片本身**：下面三张只是备用立绘。
+    //    不写这句的话，用户点完三选一会觉得"没反应"（立绘被照片盖着，看不出来）。
+    if (hasPhoto) {
+        const hint = document.createElement("p");
+        hint.className = "muted";
+        hint.textContent =
+            "现在卡片上用的是你自己的照片（四种状态看照片旁那句气泡）。" +
+            "下面三张是备用立绘 —— 想切回立绘，先点「去掉照片」。";
+        box.append(hint);
+    }
+
+    // 1) 立绘三选一：192 档缩略图，点了立刻换（卡片收 pet:profile-changed 自己重读）
+    const row = document.createElement("div");
+    row.className = "mode-row";
+    for (const preset of presetOptions()) {
+        row.append(presetCard({
+            key: preset.key,
+            name: preset.name,
+            active: preset.key === profile.preset_key,
+            onPick: () => pickPreset(preset.key, profile.preset_key, Boolean(profile.photo_url)),
+        }));
+    }
+    box.append(row);
+
+    // 2) 名字：留空 = 用立绘自带的名字（后端按空串存，卡片回落到 PRESETS 里的名字）
+    const nameRow = document.createElement("div");
+    nameRow.className = "settings-row";
+    const nameLabel = document.createElement("span");
+    nameLabel.textContent = "名字";
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.maxLength = PET_NAME_MAX;
+    nameInput.value = typeof profile.display_name === "string" ? profile.display_name : "";
+    nameInput.placeholder = "留空 = 用立绘自带的名字";
+    const saveName = document.createElement("button");
+    saveName.type = "button";
+    saveName.className = "ghost-button";
+    saveName.textContent = "改名";
+    saveName.addEventListener("click", () => withBusy(saveName, "保存中…", async () => {
+        await put("/pet/profile", { display_name: nameInput.value.trim() });
+        document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+        showToast("名字已保存。", 3500);
+    }));
+    nameRow.append(nameLabel, nameInput, saveName);
+    box.append(nameRow);
+
+    // 2.5) 性格：**只在用自己照片时出现**（2026-12-09 用户要求，`07` §3 v1.6）
+    //
+    //     为什么预设立绘没有这一栏：三只立绘的性格是**固定的**（温柔 / 活泼 / 严格，
+    //     `01` §2.1，`personality_key` 由 `preset_key` 反查、不许交叉组合）。
+    //     换成自己的照片之后，"它是什么性格"只有你知道 —— 所以这里让用户自己打字。
+    //
+    //     ⚠️ 这句话**只用于展示**（卡片气泡右上角的小角标），
+    //        不发给任何模型、不改写 `personality_key`、也不影响聊天里她的人格。
+    if (hasPhoto) {
+        const traitRow = document.createElement("div");
+        traitRow.className = "settings-row";
+
+        const traitLabel = document.createElement("span");
+        traitLabel.textContent = "性格";
+
+        const traitInput = document.createElement("input");
+        traitInput.type = "text";
+        traitInput.maxLength = PET_TRAIT_MAX;
+        traitInput.value = typeof profile.personality_text === "string" ? profile.personality_text : "";
+        traitInput.placeholder = "例如：高冷、贪吃、只黏我一个人";
+        // datalist 只是"要不要参考一下"的建议，输入框里写什么都行（后端限 200 字）
+        traitInput.setAttribute("list", "pet-trait-options");
+
+        const traitOptions = document.createElement("datalist");
+        traitOptions.id = "pet-trait-options";
+        for (const hint of PET_TRAIT_HINTS) traitOptions.append(new Option(hint, hint));
+
+        const saveTrait = document.createElement("button");
+        saveTrait.type = "button";
+        saveTrait.className = "ghost-button";
+        saveTrait.textContent = "保存性格";
+        saveTrait.addEventListener("click", () => withBusy(saveTrait, "保存中…", async () => {
+            const value = traitInput.value.trim();
+            await put("/pet/profile", { personality_text: value });
+            // 卡片重读一次配置（不新开本地状态位）：角标就是这一次读出来的
+            document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+            showToast(
+                value ? "性格记下了 —— 卡片上气泡右上角会多一个小角标。" : "性格清掉了。",
+                4000,
+            );
+            await renderPet();
+        }));
+
+        traitRow.append(traitLabel, traitInput, saveTrait, traitOptions);
+        box.append(traitRow);
+
+        const traitNote = document.createElement("p");
+        traitNote.className = "muted";
+        traitNote.textContent =
+            "这句话只用来标在卡片上，不会发给任何模型，也不改变聊天里她的人格；留空 = 不显示。";
+        box.append(traitNote);
+    }
+
+    // 3) 照片：**替掉立绘**，照片就是卡片上的形象（07 §3 v1.5 / 08 §3.1）
+    const photoRow = document.createElement("div");
+    photoRow.className = "settings-actions";
+
+    if (hasPhoto) {
+        const preview = document.createElement("img");
+        preview.className = "pet-preset-thumb";
+        preview.alt = "现在的照片";
+        preview.src = profile.photo_url;
+        preview.addEventListener("error", () => preview.remove());   // 文件没了就别显示破图
+        photoRow.append(preview);
+    }
+
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = PHOTO_ACCEPT;
+    fileInput.id = "pet-photo-input";
+    fileInput.hidden = true;
+
+    const pick = document.createElement("button");
+    pick.type = "button";
+    pick.className = "ghost-button";
+    pick.textContent = hasPhoto ? "换一张照片" : "选一张照片";
+    pick.addEventListener("click", () => fileInput.click());
+
+    fileInput.addEventListener("change", async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = "";        // 同一张图再选一次也要能触发 change
+        if (!file) return;
+        await withBusy(pick, "正在处理…", async () => {
+            await uploadPetPhoto(file);
+            document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+            showToast("照片换好了 —— 今天页卡片上就是它。", 4500);
+            await renderPet();
+        });
+    });
+
+    photoRow.append(pick, fileInput);
+
+    if (hasPhoto) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ghost-button";
+        remove.textContent = "去掉照片";
+        remove.addEventListener("click", () => withBusy(remove, "正在去掉…", async () => {
+            await deletePetPhoto();
+            document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+            showToast("照片去掉了，立绘回来了。", 4000);
+            await renderPet();
+        }));
+        photoRow.append(remove);
+    }
+
+    box.append(photoRow);
+
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent =
+        "照片只存在这台电脑上，不会上传到任何服务器（也不会发给任何模型）。" +
+        "有照片时它就是卡片上的形象，四种状态靠旁边那句气泡说明；去掉照片就回到立绘。" +
+        (hasPhoto ? "" : "换成自己的照片之后，还可以填它是什么性格。");
+    box.append(note);
+}
+
+async function pickPreset(key, currentKey, hasPhoto = false) {
+    if (key === currentKey) {
+        showToast("现在就是它。", 3000);
+        return;
+    }
+    try {
+        await put("/pet/profile", { preset_key: key });
+        document.dispatchEvent(new CustomEvent("pet:profile-changed"));
+        showToast(
+            hasPhoto
+                ? "立绘记下了 —— 现在还显示照片，点「去掉照片」就会换成它。"
+                : "换好了 —— 卡片上的立绘已经跟着换了。",
+            4500,
+        );
+        await renderPet();
+    } catch (error) {
+        showToast(error.message, 6000);
+    }
+}
+
+
+/**
+ * 一块面板挂了**不该拖累别人**，而且必须**说出来**（静默空白是最难查的那一类 ✓）。
+ *
+ * ⚠️ 事出有因（2026-12-08 真机）：`renderTheme()` 调了一个被删掉的辅助函数 →
+ *    抛 `ReferenceError` → 被 `loadSettings()` 那一个大 try 接住 →
+ *    **排在它后面的 `renderPersona()` / `renderExtraction()` / `renderPet()` 一行都没跑** ✗，
+ *    页面上只是「外观」「你家的它」两块空壳，控制台之外没有任何线索 ✓。
+ */
+async function renderPanel(title, render) {
+    try {
+        await render();
+    } catch (error) {
+        showToast(`「${title}」这块没读出来：${error.message}`, 6000);
+    }
+}
+
+export async function loadSettings() {
+    let status;
+    try {
+        status = await get("/settings");
     } catch (error) {
         showToast(error.message, 3800);
+        return;
     }
+
+    // 这三块是设置页的主干：读不到就当场报错，不替它兜底 ✓
+    renderStatus(status);
+    renderTiers(status);
+    renderPassword(status);
+
+    // 这四块互相独立：任何一块挂了只影响它自己 ✓
+    await renderPanel("外观", renderTheme);
+    await renderPanel("TA 是谁", renderPersona);
+    await renderPanel("记忆抽取", renderExtraction);
+    await renderPanel("你家的它", renderPet);
 }
 
 function bindSettings() {

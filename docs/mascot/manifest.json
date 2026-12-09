@@ -1,0 +1,218 @@
+{
+  "version": 3,
+  "version_notes": "v3（2026-12-06）：四态齐（idle/focus/done/rest）+ 6 头像。入库 54 件（每只 4 态 × 384/192 × png/webp 共 16，加 2 张头像；3 只合计 54）；12 张 `_master.png` 只在本机留档、不进前端目录、不参与体积校验。available_states 改为四态，planned_states 清空。",
+  "generated_at": "2026-12-02",
+  "synced_to_repo_at": "2026-12-06",
+  "updated_at": "2026-12-06",
+  "scope": "资源清单（机器可读）。只描述随前端发布的静态立绘文件，不含任何接口字段、数据表字段；表结构以 02/03 为准。",
+  "canvas": {
+    "master_trimmed": "800–1186（各角色、各状态 trim 后尺寸不一；master 只留档、不入库、不校验尺寸）",
+    "deliverable_sizes": [
+      384,
+      192
+    ],
+    "transparent": true,
+    "content_ratio": 0.9,
+    "baseline_ratio": 0.955,
+    "max_bytes_per_file": 61440
+  },
+  "states": [
+    "idle",
+    "focus",
+    "done",
+    "rest"
+  ],
+  "public_base": "frontend/assets/pets",
+  "notes": {
+    "key_mapping": "presets[].preset_key == 02/03 的 preset_key == 05 §1 的文件名前缀 == 目录名（如 nuomi）。形象与性格是两个字段：preset_key = nuomi/tiaotiao/xiaodeng，personality_key = gentle/lively/strict，固定 1:1、不交叉（A 03 §2）。",
+    "state_mapping": "assets 的键是 B 侧视觉 4 态。A 的 GET /pet/appearance 返回 current_state（idle/focusing/paused/in_schedule/just_completed），映射见 06 §2.2：focusing→focus、paused→focus（当前系统无暂停能力）、in_schedule→focus、just_completed→done；A 的枚举里没有 rest。",
+    "naming": "<pinyin>_<state>_<frame>_<size>.<ext>；当前每状态只有 _0_ 一帧（见 05 §1）。",
+    "avatar_naming": "<preset_key>-avatar-<48|96>.png，每只 2 个、共 6 个，与状态图同目录（01 §2.2 / 05 §1）。",
+    "sync_rule": "四态已产出，入库件按 `<pinyin>_<state>_0_<size>.<ext>` 与 assets 字段逐一对应（05 §1）；前端目录只放 384/192 两档 png+webp 与头像，`_master.png` 留在制作目录、不进前端目录（05 §12 不预占空目录）。",
+    "fallback": "首选 384_webp → 失败换 384_png → 仍失败则 CSS 占位（灰底 + 名字），不显示浏览器破图图标（05 §8.4）。",
+    "no_extra_states": "assets 的键只能是 idle / focus / done / rest；night 已定不做（01 §5 项 6），worried 仍待定、第 4 周会上拍板（01 §5 项 7），定前不进 assets。",
+    "palette_extra": "palette 数组固定 3 个主色；第 4 个点缀色（如小灯流苏金）放 palette_extra，不塞进数组（01 §1）。"
+  },
+  "presets": [
+    {
+      "preset_key": "nuomi",
+      "personality_key": "gentle",
+      "display_name": "糯米",
+      "species": "灰白英短猫",
+      "persona_dir": "personas/gentle",
+      "assets_dir": "frontend/assets/pets/nuomi",
+      "palette": [
+        "#9AA3B2",
+        "#E7E4E0",
+        "#F2B8C6"
+      ],
+      "signature": "胸口白色爱心",
+      "avatar": {
+        "48": "nuomi-avatar-48.png",
+        "96": "nuomi-avatar-96.png"
+      },
+      "available_states": [
+        "idle",
+        "focus",
+        "done",
+        "rest"
+      ],
+      "planned_states": [],
+      "assets": {
+        "idle": {
+          "master": "nuomi_idle_0_master.png",
+          "384_webp": "nuomi_idle_0_384.webp",
+          "384_png": "nuomi_idle_0_384.png",
+          "192_webp": "nuomi_idle_0_192.webp",
+          "192_png": "nuomi_idle_0_192.png",
+          "fallback": "384_png"
+        },
+        "focus": {
+          "master": "nuomi_focus_0_master.png",
+          "384_webp": "nuomi_focus_0_384.webp",
+          "384_png": "nuomi_focus_0_384.png",
+          "192_webp": "nuomi_focus_0_192.webp",
+          "192_png": "nuomi_focus_0_192.png",
+          "fallback": "384_png"
+        },
+        "done": {
+          "master": "nuomi_done_0_master.png",
+          "384_webp": "nuomi_done_0_384.webp",
+          "384_png": "nuomi_done_0_384.png",
+          "192_webp": "nuomi_done_0_192.webp",
+          "192_png": "nuomi_done_0_192.png",
+          "fallback": "384_png"
+        },
+        "rest": {
+          "master": "nuomi_rest_0_master.png",
+          "384_webp": "nuomi_rest_0_384.webp",
+          "384_png": "nuomi_rest_0_384.png",
+          "192_webp": "nuomi_rest_0_192.webp",
+          "192_png": "nuomi_rest_0_192.png",
+          "fallback": "384_png"
+        }
+      }
+    },
+    {
+      "preset_key": "tiaotiao",
+      "personality_key": "lively",
+      "display_name": "跳跳",
+      "species": "奶白橘耳幼犬",
+      "persona_dir": "personas/lively",
+      "assets_dir": "frontend/assets/pets/tiaotiao",
+      "palette": [
+        "#F6E7D3",
+        "#E8A25C",
+        "#FBF7F0"
+      ],
+      "signature": "胸口白色爱心",
+      "avatar": {
+        "48": "tiaotiao-avatar-48.png",
+        "96": "tiaotiao-avatar-96.png"
+      },
+      "available_states": [
+        "idle",
+        "focus",
+        "done",
+        "rest"
+      ],
+      "planned_states": [],
+      "assets": {
+        "idle": {
+          "master": "tiaotiao_idle_0_master.png",
+          "384_webp": "tiaotiao_idle_0_384.webp",
+          "384_png": "tiaotiao_idle_0_384.png",
+          "192_webp": "tiaotiao_idle_0_192.webp",
+          "192_png": "tiaotiao_idle_0_192.png",
+          "fallback": "384_png"
+        },
+        "focus": {
+          "master": "tiaotiao_focus_0_master.png",
+          "384_webp": "tiaotiao_focus_0_384.webp",
+          "384_png": "tiaotiao_focus_0_384.png",
+          "192_webp": "tiaotiao_focus_0_192.webp",
+          "192_png": "tiaotiao_focus_0_192.png",
+          "fallback": "384_png"
+        },
+        "done": {
+          "master": "tiaotiao_done_0_master.png",
+          "384_webp": "tiaotiao_done_0_384.webp",
+          "384_png": "tiaotiao_done_0_384.png",
+          "192_webp": "tiaotiao_done_0_192.webp",
+          "192_png": "tiaotiao_done_0_192.png",
+          "fallback": "384_png"
+        },
+        "rest": {
+          "master": "tiaotiao_rest_0_master.png",
+          "384_webp": "tiaotiao_rest_0_384.webp",
+          "384_png": "tiaotiao_rest_0_384.png",
+          "192_webp": "tiaotiao_rest_0_192.webp",
+          "192_png": "tiaotiao_rest_0_192.png",
+          "fallback": "384_png"
+        }
+      }
+    },
+    {
+      "preset_key": "xiaodeng",
+      "personality_key": "strict",
+      "display_name": "小灯",
+      "species": "灰白猫头鹰（戴学士帽）",
+      "persona_dir": "personas/strict",
+      "assets_dir": "frontend/assets/pets/xiaodeng",
+      "palette": [
+        "#4A5568",
+        "#8A94A6",
+        "#E8E6E1"
+      ],
+      "palette_extra": {
+        "tassel": "#C9A227"
+      },
+      "signature": "胸口白色菱形 + 学士帽",
+      "avatar": {
+        "48": "xiaodeng-avatar-48.png",
+        "96": "xiaodeng-avatar-96.png"
+      },
+      "available_states": [
+        "idle",
+        "focus",
+        "done",
+        "rest"
+      ],
+      "planned_states": [],
+      "assets": {
+        "idle": {
+          "master": "xiaodeng_idle_0_master.png",
+          "384_webp": "xiaodeng_idle_0_384.webp",
+          "384_png": "xiaodeng_idle_0_384.png",
+          "192_webp": "xiaodeng_idle_0_192.webp",
+          "192_png": "xiaodeng_idle_0_192.png",
+          "fallback": "384_png"
+        },
+        "focus": {
+          "master": "xiaodeng_focus_0_master.png",
+          "384_webp": "xiaodeng_focus_0_384.webp",
+          "384_png": "xiaodeng_focus_0_384.png",
+          "192_webp": "xiaodeng_focus_0_192.webp",
+          "192_png": "xiaodeng_focus_0_192.png",
+          "fallback": "384_png"
+        },
+        "done": {
+          "master": "xiaodeng_done_0_master.png",
+          "384_webp": "xiaodeng_done_0_384.webp",
+          "384_png": "xiaodeng_done_0_384.png",
+          "192_webp": "xiaodeng_done_0_192.webp",
+          "192_png": "xiaodeng_done_0_192.png",
+          "fallback": "384_png"
+        },
+        "rest": {
+          "master": "xiaodeng_rest_0_master.png",
+          "384_webp": "xiaodeng_rest_0_384.webp",
+          "384_png": "xiaodeng_rest_0_384.png",
+          "192_webp": "xiaodeng_rest_0_192.webp",
+          "192_png": "xiaodeng_rest_0_192.png",
+          "fallback": "384_png"
+        }
+      }
+    }
+  ]
+}

@@ -69,10 +69,16 @@ Invoke-RestMethod -Uri http://127.0.0.1:8000/openapi.json | ConvertTo-Json -Dept
 
 - `app/llm/ollama.py`
 - `app/api/openai_compat.py`
-- `app/api/v1/pet.py`
 - `app/workflows/pet.py`
 - `app/schemas/pet.py`
 - `app/services/llm_notice_service.py`
+
+> ⚠️ **2026-12-08 更正**：`app/api/v1/pet.py` 已**重新新增**（W4-5 宠物形象配置：
+> `GET/PUT /pet/profile`、`POST/DELETE /pet/profile/photo`），所以它**不再**属于
+> "必须不存在"的清单 —— 但它**不许**把被移除的心情端点带回来：
+> 判据是上一条 `/api/v1/pet/state` 不在 OpenAPI 里、且 `app/api/v1/pet.py` 里
+> 不出现 `PetMood` / `mood`。形象配置的模型放在 `app/schemas/pet_profile.py`
+> （`app/schemas/pet.py` 仍必须不存在，`tests/test_removed_integrations.py` 守着）。
 
 ## 5. 自动测试与 Smoke Test
 
@@ -82,7 +88,7 @@ cd backend
 .\.venv\Scripts\python.exe -m scripts.smoke_test
 ```
 
-Smoke Test 当前应验证 Schema v19、核心数据表、索引、外键、WAL 和时区。
+Smoke Test 当前应验证 Schema v20、核心数据表、索引、外键、WAL 和时区。
 
 ⚠️ `scripts/integration_test.py` 会向当前配置的数据库写入测试数据；运行前请确认使用的是测试数据库，或先做好备份。
 
