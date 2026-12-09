@@ -53,6 +53,12 @@ cd C:\Users\19362\Desktop\life-ai-v1-complete\backend
 
 `backend/scripts/` 包含数据库初始化、集成联调和 Smoke Test 脚本；本地模型延迟与 Ollama 试跑脚本已移除。
 
+⚠️ **改了 `backend/app/**`（尤其 `schemas/` `services/`）必须重启后端进程** —— `启动.bat` 没开
+`--reload`，只刷页面会出现「半生效」：`PUT` 收下新字段、`GET` 不返回它，
+现象是**保存成功但界面没变化、且不报错**（真事：宠物性格角标，`07` §17.5）。
+只改 `backend/frontend/**` 时刷页面即可（静态文件按 ETag 现读磁盘）。
+自检一招：`curl http://127.0.0.1:8000/openapi.json` 看你新加的字段在不在。
+
 技术栈：**Python 3.14 + FastAPI + SQLite(WAL) + 零构建原生 JS ES modules** ✓。
 没有 npm、没有打包步骤 ✓（前端就是 `backend/frontend/` 里的静态文件 ✓）。
 
@@ -85,7 +91,7 @@ api  →  workflows  →  services  →  database
 | `app/api/v1/router.py` | 端点注册表（**加端点要在这里挂** ✓）|
 | `app/api/auth.py` | **访问密码**：登录接口 + Cookie / Bearer 校验 + `password_matches()` 与 `_matches()`（⚠️ 两者**不许合并** ✗，见 §7 红线 7）|
 | `app/workflows/` | **跨多个 service 的流程**：`extraction`（抽取）`impression`（归纳）`proactive`（主动联系）`baseline`（基线预警）`chat_history`（删除 / 编辑 / 回滚连带处理）`tone`（主动开口的口吻底线）|
-| `app/services/` | 单一职责：`chat_service`（含**记忆导入** ✓）`memory_service` `settings_service` `persona_service` `image_service` `export_service` `tone_service`（聊天客服腔 ✓）`stats_service`（回顾统计 ✓）`deadline_service` `schedule_service` `habit_service` `pomodoro_service` `timeline_service` `commitment_service` `rule_service` `review_service` `tag_suggestion_service` `context_service` `context_exclusion_service` `status_utils` |
+| `app/services/` | 单一职责：`chat_service`（含**记忆导入** ✓）`memory_service` `settings_service` `persona_service` `image_service` `export_service` `pet_service`（宠物形象 + 照片 ✓）`tone_service`（聊天客服腔 ✓）`stats_service`（回顾统计 ✓）`deadline_service` `schedule_service` `habit_service` `pomodoro_service` `timeline_service` `commitment_service` `rule_service` `review_service` `tag_suggestion_service` `context_service` `context_exclusion_service` `status_utils` |
 | `app/schemas/` | **请求 / 响应的形状**（Pydantic ✓，一个资源一个文件 ✓）—— 改接口先看这里 ✓ |
 | `app/ai/context/` | **上下文组装**：`assembler.py`（块顺序 + 预算 + 丢弃 ✓）`blocks.py` |
 | `app/llm/` | `base` / `deepseek.py`（通用 OpenAI 兼容实现，类名 `OpenAICompatProvider`）/ `factory.py`（任务→档→Provider）|
@@ -236,8 +242,12 @@ messages(原话) --extract--> raw_entries(L1) --→ observations(L2) --impressio
 - 备份测试：`monkeypatch.setattr(export_service, "BACKUP_DIR", tmp_path)` ✓
 - 假 provider 要**完整实现**用到的方法 ✓ —— 缺一个就会被当成"不支持"，然后**静默失败** ✗
 
-**④ 前端有 4 条静态契约测试** ✓（`tests/test_frontend_contracts.py` ✓）：
-全局 `[hidden]` 护栏 ✓ / 每个 `el("id")` 都对得上 ✓ / 引用的 js·css 都在 ✓ / 相对 import 都能解析 ✓。
+**④ 前端有 21 条静态契约测试** ✓（`tests/test_frontend_contracts.py` ✓）：
+全局 `[hidden]` 护栏 ✓ / 每个 `el("id")` 都对得上 ✓ / 引用的 js·css 都在 ✓ / 相对 import 都能解析 ✓ /
+计划三类筛选 ✓ / 宠物两个事件与四态预载 ✓ / 上传字段名与五处通知 ✓ / `done` 10 秒且不读 `photo_ref` ✓ /
+**调用的组件工厂真有定义** ✓ / **四块设置面板各自隔离** ✓（后两条 2026-12-08 补，起因见 ⑧）/
+**照片替掉立绘 + 四态气泡** ✓（2026-12-09 补：`is-photo` + `syncArt()` 让位 + 四句文案 + 剩余分钟现算）/
+**宠物性格由用户自己填** ✓（2026-12-09 补：`personality_text` 进响应 + 设置页输入框 + 气泡角标不占卡片高度）。
 **它们不测交互** ✗ —— 点按类的 bug 还要靠人发现 ✓。
 
 **⑤ ⚠️ 加任务/配置要「两端一起改」** —— 这一类**连续炸了三次** ✗：
@@ -292,6 +302,7 @@ messages(原话) --extract--> raw_entries(L1) --→ observations(L2) --impressio
 |---|---|
 | `config.LLM_DEADLINE_BREAKDOWN_PROVIDER` ✗（常量没加 ✓） | **572 条全红** |
 | `local_datetime_to_utc_iso` ✗（在测试里忘了 import ✓） | 2 条红 |
+| `modeCard()` ✗（前端一个辅助函数在一次"清理基线"时**被删了定义**，调用点还留着 ✓） | 设置页「外观」「你家的它」**两块面板空白**，页面上不报错 —— 用户以为功能没做（2026-12-08，`07` §15） |
 
 **规则** ✓：写新代码时用到 `config.X` / 某个 helper ✓ →
 **先 grep 一眼**（`grep "def X\|^X ="` 或看该文件的 import ✓）✓。
