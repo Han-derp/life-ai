@@ -12,6 +12,7 @@ from app.api.v1 import (
     impression,
     memory,
     persona,
+    pet,
     pomodoro,
     proactive,
     reminders,
@@ -33,6 +34,7 @@ api_router.include_router(timeline.router)
 api_router.include_router(context.router)
 api_router.include_router(stats.router)
 api_router.include_router(persona.router)
+api_router.include_router(pet.router)
 api_router.include_router(memory.router)
 api_router.include_router(extraction.router)
 api_router.include_router(impression.router)

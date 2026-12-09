@@ -10,7 +10,7 @@ import zipfile
 import pytest
 
 from app.schemas.memory import ObservationCreate
-from app.services import export_service, memory_service
+from app.services import export_service, memory_service, pet_service
 
 
 @pytest.fixture(autouse=True)
@@ -79,6 +79,8 @@ def test_the_backup_zip_explains_how_to_restore(client, tmp_path):
         readme = bundle.read("README.txt").decode("utf-8")
 
     assert "app.db 覆盖" in readme
+    assert "pets/" in readme
+    assert "旧 ZIP 没有 pets/" in readme
     assert "API Key" in readme  # 要说明它**不含**密钥 ✓
 
 
@@ -90,6 +92,31 @@ def test_the_backup_does_not_leave_anything_behind(client, tmp_path, monkeypatch
     export_service.write_backup_zip()
 
     assert len(list(backups.glob("*.zip"))) == 1
+
+
+def test_the_backup_zip_includes_pet_photos(client, tmp_path, monkeypatch):
+    pets = tmp_path / "pets"
+    pets.mkdir()
+    photo = pets / "pet-photo.jpg"
+    photo.write_bytes(b"pet-photo")
+    monkeypatch.setattr(pet_service, "PETS_DIR", pets)
+
+    path = export_service.write_backup_zip(tmp_path / "with-pets.zip")
+
+    with zipfile.ZipFile(path) as bundle:
+        assert "pets/pet-photo.jpg" in bundle.namelist()
+        assert bundle.read("pets/pet-photo.jpg") == b"pet-photo"
+
+
+def test_backup_without_pets_directory_remains_valid(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(pet_service, "PETS_DIR", tmp_path / "missing-pets")
+
+    path = export_service.write_backup_zip(tmp_path / "legacy-compatible.zip")
+
+    with zipfile.ZipFile(path) as bundle:
+        assert "app.db" in bundle.namelist()
+        assert "README.txt" in bundle.namelist()
+        assert not any(name.startswith("pets/") for name in bundle.namelist())
 
 
 # ---------- 端点 ----------

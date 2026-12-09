@@ -1,6 +1,16 @@
+
+import sys
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
+# 确保直接运行脚本时也能找到 backend/app
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
 from app.core.config import APP_TIMEZONE
+
 from app.core.time_utils import (
     local_date_of,
     local_day_range_utc,
@@ -45,10 +55,11 @@ EXPECTED_TABLES = {
     "tag_suggestions",
     "action_plans",
     "action_plan_steps",
+    "pet_profiles",
 }
 
-# 每次新增 migration 都要同步这里（S8 起 7；012 起 12；…；016 起 16；017 起 17；018 起 18；019 起 19）。
-EXPECTED_SCHEMA_VERSION = 19
+# 每次新增 migration 都要同步这里；020 新增 pet_profiles。
+EXPECTED_SCHEMA_VERSION = 20
 
 
 def check_database():

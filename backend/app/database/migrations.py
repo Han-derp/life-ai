@@ -1119,6 +1119,24 @@ UPDATE action_plan_steps SET actual_seconds = actual_minutes * 60;
 ALTER TABLE action_plan_steps ADD COLUMN materialize_payload TEXT;
 """
 
+# 020：单用户宠物档案。动态 current_state 不落库，照片只存文件名。
+MIGRATION_020 = """
+CREATE TABLE IF NOT EXISTS pet_profiles (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    preset_key TEXT NOT NULL DEFAULT 'nuomi'
+        CHECK (preset_key IN ('nuomi', 'tiaotiao', 'xiaodeng')),
+    photo_ref TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    personality_key TEXT NOT NULL DEFAULT 'gentle'
+        CHECK (personality_key IN ('gentle', 'lively', 'strict')),
+    personality_text TEXT
+        CHECK (personality_text IS NULL OR length(personality_text) <= 200),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+
 # 顺序执行的迁移：(版本号, SQL)。新增迁移只能追加；
 # 已发布的脚本不可修改，否则"已升级的库"与"新建的库"会不一致。
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
@@ -1141,6 +1159,7 @@ _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (17, MIGRATION_017),
     (18, MIGRATION_018),
     (19, MIGRATION_019),
+    (20, MIGRATION_020),
 )
 
 

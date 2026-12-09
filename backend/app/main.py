@@ -18,6 +18,7 @@ from app.core.config import (
 from app.database.bootstrap import bootstrap_database
 from app.scheduler.runner import start_scheduler, stop_scheduler
 from app.services.image_service import IMAGES_DIR
+from app.services.pet_service import PETS_DIR
 from app.services.memory_service import backfill_search_index
 
 
@@ -107,6 +108,10 @@ FRONTEND_DIR = Path(__file__).resolve().parents[1] / "frontend"
 # ⚠️ 必须在 "/" 之前挂载：那个挂载会把任何没被更早匹配到的路径吃掉。
 IMAGES_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/images", StaticFiles(directory=str(IMAGES_DIR)), name="images")
+
+# 宠物照片独立存储；必须在前端根目录挂载前注册，并继续受访问密码保护。
+PETS_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/pets", StaticFiles(directory=str(PETS_DIR)), name="pets")
 
 if FRONTEND_DIR.exists():
     app.mount(

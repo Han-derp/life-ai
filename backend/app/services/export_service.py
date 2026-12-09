@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from app.database.connection import get_connection
-from app.services import image_service
+from app.services import image_service, pet_service
 
 #: 导出时**排除**的表：纯派生，能重建。
 DERIVED_TABLES = ("memory_fts", "sqlite_sequence")
@@ -33,13 +33,16 @@ BACKUP_DIR = Path(image_service.IMAGES_DIR).parent / "backups"
 _README = """这是 life-ai 的备份。
 
   app.db     —— 你全部的记忆与生活数据（SQLite）
-  images/    —— 你发过的图片
+  images/    —— 你发过的聊天图片
+  pets/      —— 你的宠物形象照片（旧备份可能没有此目录）
 
 怎么恢复：
   1. 停掉后端
   2. 用这里的 app.db 覆盖 backend/storage/app.db
   3. 把 images/ 放回 backend/storage/images/
-  4. 重启后端
+  4. 如果 ZIP 中存在 pets/，把它放回 backend/storage/pets/
+     如果旧 ZIP 没有 pets/，按“没有自定义宠物照片”处理
+  5. 重启后端（旧数据库会自动执行后续迁移）
 
 ⚠️ 这个包里**没有** .env —— API Key 请重新填一次（设置页里填）。
 """
@@ -91,7 +94,8 @@ def export_payload() -> dict:
         "exported_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "note": (
             "你全部的记忆与生活数据。⚠️ 图片**文件**不在这个 JSON 里 —— "
-            "它们在 backend/storage/images/，要完整备份请用 ZIP 那个按钮。"
+            "聊天图片在 backend/storage/images/，宠物照片在 backend/storage/pets/；"
+            "要完整备份请用 ZIP 那个按钮。"
         ),
         "tables": data,
     }
@@ -125,6 +129,13 @@ def write_backup_zip(dest: Path | None = None) -> Path:
                 for path in sorted(images.iterdir()):
                     if path.is_file():
                         bundle.write(path, f"images/{path.name}")
+
+            pets = Path(pet_service.PETS_DIR)
+            if pets.exists():
+                for path in sorted(pets.iterdir()):
+                    if path.is_file():
+                        bundle.write(path, f"pets/{path.name}")
+
             bundle.writestr("README.txt", _README)
 
     return target_zip
