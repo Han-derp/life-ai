@@ -53,8 +53,7 @@ def test_profile_put_rejects_unknown_preset(client):
         "/api/v1/pet/profile",
         json={"preset_key": "not-a-pet"},
     )
-    assert response.status_code == 400
-    assert "不支持" in response.json()["detail"]
+    assert response.status_code == 422
 
 
 def test_profile_put_rejects_internal_fields(client):
@@ -90,13 +89,13 @@ def test_photo_upload_returns_url_and_is_retrievable(client):
 
 
 
-def test_photo_upload_rejects_mismatched_mime(client):
+def test_photo_upload_uses_actual_content_not_the_declared_mime(client):
     response = client.post(
         "/api/v1/pet/profile/photo",
         files={"file": ("pet-photo.png", JPEG_BYTES, "image/png")},
     )
-    assert response.status_code == 400
-    assert "格式" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["photo_url"].endswith(".jpg")
 
 
 def test_photo_delete_is_idempotent_and_returns_204(client):

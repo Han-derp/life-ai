@@ -1039,6 +1039,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_action_step_materialize_key
 """
 
 
+# 017：番茄的「暂停」是**正交**于旧 session 状态的一维 ✓ —— 不重建表 ✓。
+#
+# 为什么加 `focus_seconds` / `elapsed_seconds`（2026-10-05 第二轮 ✓）：
+# 暂停期间**不算专注** ✓，但**墙钟照样走** ✓ —— 两个数必须分开 ✓，
+# 否则"我坐了 3 小时、真专注 40 分钟"这种事实就没了 ✗。
+#
+# `action_plan_steps.actual_seconds` 是**秒级**的 ✓ ——
+# 分钟级会把 25 分 40 秒记成 25 ✗，偏差分析就失真了 ✓。
+# 迁移里那句 `UPDATE` 把老数据按分钟换算回来 ✓。
+#
+# `confirmed_minutes` 记的是**确认时**的预计时长 ✓ ——
+# 后来再 `adjust` 也不会改它 ✓（否则"计划偏差"会被自己的调整抹平 ✗）。
+MIGRATION_017 = """
+ALTER TABLE pomodoro_sessions ADD COLUMN paused_at TEXT;
+ALTER TABLE pomodoro_sessions ADD COLUMN paused_seconds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pomodoro_sessions ADD COLUMN focus_seconds INTEGER;
+ALTER TABLE pomodoro_sessions ADD COLUMN elapsed_seconds INTEGER;
+ALTER TABLE action_plan_steps ADD COLUMN confirmed_minutes INTEGER;
+ALTER TABLE action_plan_steps ADD COLUMN actual_seconds INTEGER NOT NULL DEFAULT 0;
+UPDATE action_plan_steps SET actual_seconds = actual_minutes * 60;
+ALTER TABLE action_plan_steps ADD COLUMN materialize_payload TEXT;
+"""
+
+
 # 018：**重要** 与 **困难** 分开 ✓（2026-10-05 第三轮 ✓）。
 #
 # ⚠️ 这两件事**不是一回事** ✗：
@@ -1095,29 +1119,6 @@ END
 WHERE status NOT IN ('draft', 'cancelled');
 """
 
-
-# 017：番茄的「暂停」是**正交**于旧 session 状态的一维 ✓ —— 不重建表 ✓。
-#
-# 为什么加 `focus_seconds` / `elapsed_seconds`（2026-10-05 第二轮 ✓）：
-# 暂停期间**不算专注** ✓，但**墙钟照样走** ✓ —— 两个数必须分开 ✓，
-# 否则"我坐了 3 小时、真专注 40 分钟"这种事实就没了 ✗。
-#
-# `action_plan_steps.actual_seconds` 是**秒级**的 ✓ ——
-# 分钟级会把 25 分 40 秒记成 25 ✗，偏差分析就失真了 ✓。
-# 迁移里那句 `UPDATE` 把老数据按分钟换算回来 ✓。
-#
-# `confirmed_minutes` 记的是**确认时**的预计时长 ✓ ——
-# 后来再 `adjust` 也不会改它 ✓（否则"计划偏差"会被自己的调整抹平 ✗）。
-MIGRATION_017 = """
-ALTER TABLE pomodoro_sessions ADD COLUMN paused_at TEXT;
-ALTER TABLE pomodoro_sessions ADD COLUMN paused_seconds INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE pomodoro_sessions ADD COLUMN focus_seconds INTEGER;
-ALTER TABLE pomodoro_sessions ADD COLUMN elapsed_seconds INTEGER;
-ALTER TABLE action_plan_steps ADD COLUMN confirmed_minutes INTEGER;
-ALTER TABLE action_plan_steps ADD COLUMN actual_seconds INTEGER NOT NULL DEFAULT 0;
-UPDATE action_plan_steps SET actual_seconds = actual_minutes * 60;
-ALTER TABLE action_plan_steps ADD COLUMN materialize_payload TEXT;
-"""
 
 # 020：单用户宠物档案。动态 current_state 不落库，照片只存文件名。
 MIGRATION_020 = """

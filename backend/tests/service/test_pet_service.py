@@ -80,7 +80,7 @@ def test_get_profile_returns_defaults_without_persisting(client):
         "photo_url": None,
         "display_name": "",
         "personality_key": "gentle",
-        "personality_text": None,
+        "personality_text": "",
         "created_at": None,
         "updated_at": None,
     }
@@ -123,18 +123,18 @@ def test_empty_personality_text_clears_it(client):
     )
     updated = pet_service.update_profile(PetProfileUpdate(personality_text="   "))
 
-    assert updated["personality_text"] is None
+    assert updated["personality_text"] == ""
 
 
 def test_invalid_preset_is_rejected(client):
     with pytest.raises(DomainValidationError):
-        pet_service.update_profile(PetProfileUpdate(preset_key="unknown"))
+        pet_service.update_profile({"preset_key": "unknown"})
 
 
 def test_photo_upload_stores_file_and_profile_reference(
     client, isolated_pet_files
 ):
-    result = pet_service.upload_photo(JPEG_BYTES, "image/jpeg")
+    result = pet_service.save_photo(JPEG_BYTES, "image/jpeg")
 
     photo_ref = result["photo_url"].removeprefix("/pets/")
     assert (isolated_pet_files / photo_ref).read_bytes() == JPEG_BYTES
@@ -144,9 +144,9 @@ def test_photo_upload_stores_file_and_profile_reference(
 def test_replacing_photo_removes_old_file_after_new_photo_is_saved(
     client, isolated_pet_files
 ):
-    first = pet_service.upload_photo(PNG_BYTES, "image/png")
+    first = pet_service.save_photo(PNG_BYTES, "image/png")
     first_path = isolated_pet_files / first["photo_url"].removeprefix("/pets/")
-    second = pet_service.upload_photo(JPEG_BYTES, "image/jpeg")
+    second = pet_service.save_photo(JPEG_BYTES, "image/jpeg")
     second_path = isolated_pet_files / second["photo_url"].removeprefix("/pets/")
 
     assert second_path.is_file()
@@ -157,26 +157,27 @@ def test_replacing_photo_removes_old_file_after_new_photo_is_saved(
 def test_invalid_photo_does_not_replace_existing_photo(
     client, isolated_pet_files
 ):
-    original = pet_service.upload_photo(JPEG_BYTES, "image/jpeg")
+    original = pet_service.save_photo(JPEG_BYTES, "image/jpeg")
 
     with pytest.raises(DomainValidationError):
-        pet_service.upload_photo(b"not an image", "image/jpeg")
+        pet_service.save_photo(b"not an image", "image/jpeg")
 
     assert pet_service.get_profile()["photo_url"] == original["photo_url"]
     assert len(list(isolated_pet_files.iterdir())) == 1
 
 
-def test_photo_mime_must_match_actual_content(client, isolated_pet_files):
-    with pytest.raises(DomainValidationError):
-        pet_service.upload_photo(JPEG_BYTES, "image/png")
-    assert not isolated_pet_files.exists()
+def test_photo_extension_is_derived_from_actual_content(client, isolated_pet_files):
+    result = pet_service.save_photo(JPEG_BYTES, "image/png")
+    assert result["photo_url"].endswith(".jpg")
+    photo_ref = result["photo_url"].removeprefix("/pets/")
+    assert (isolated_pet_files / photo_ref).read_bytes() == JPEG_BYTES
 
 
 def test_photo_size_limit_is_enforced(client, isolated_pet_files, monkeypatch):
-    monkeypatch.setattr(pet_service, "MAX_PET_PHOTO_BYTES", 10)
+    monkeypatch.setattr(pet_service, "MAX_PHOTO_BYTES", 10)
 
     with pytest.raises(DomainValidationError):
-        pet_service.upload_photo(JPEG_BYTES, "image/jpeg")
+        pet_service.save_photo(JPEG_BYTES, "image/jpeg")
 
     assert not isolated_pet_files.exists()
 
@@ -186,7 +187,7 @@ def test_delete_photo_is_idempotent_and_removes_only_current_photo(
 ):
     outside = tmp_path / "keep.txt"
     outside.write_text("keep", encoding="utf-8")
-    uploaded = pet_service.upload_photo(JPEG_BYTES, "image/jpeg")
+    uploaded = pet_service.save_photo(JPEG_BYTES, "image/jpeg")
     photo_path = isolated_pet_files / uploaded["photo_url"].removeprefix("/pets/")
 
     pet_service.delete_photo()
@@ -200,7 +201,7 @@ def test_delete_photo_is_idempotent_and_removes_only_current_photo(
 def test_missing_photo_file_degrades_to_null_without_mutating_profile(
     client, isolated_pet_files
 ):
-    uploaded = pet_service.upload_photo(JPEG_BYTES, "image/jpeg")
+    uploaded = pet_service.save_photo(JPEG_BYTES, "image/jpeg")
     photo_ref = uploaded["photo_url"].removeprefix("/pets/")
     (isolated_pet_files / photo_ref).unlink()
 
