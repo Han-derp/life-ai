@@ -520,7 +520,7 @@ def test_the_speech_bubble_covers_all_four_states():
 # ⚠️ 这一组盯的仍然是"静默"那一类：
 #   · 后端不返回 `personality_text` → 设置页每次打开都是空框，用户以为没保存 ✗
 #   · 卡片不读 `personality_text` → 填了什么都不出现，功能等于不存在 ✗
-#   · 角标占一行 → 卡片固定 120px，多一行把 mood 裁掉（看起来只是"没显示"）✗
+#   - Trait badge must not occupy a layout row in the fixed-height card.
 
 
 def test_the_pet_trait_is_typed_by_the_user_and_saved_through_put():
@@ -569,12 +569,11 @@ def test_the_trait_chip_never_grows_the_120px_card():
         "角标不是从 `data-trait` 取的 ✗ —— 它不会跟着用户改的那句话变"
     )
     assert "position: absolute" in body, (
-        "角标必须绝对定位 ✗ —— 卡片只有 120px，多一行会把 `.pet-mood` 裁掉"
-        "（看起来只是「没显示」，控制台干净）"
+        'Trait badge must be absolutely positioned; it must not consume card layout space.'
     )
 
     assert re.search(r"\.pet-card\s*\{[^}]*\bheight:\s*120px", css), (
-        "卡片高度被改了 ✗ —— 名字 / 状态 / 气泡 / 心情四行是按 120px 排的"
+        'Card height must remain 120px; name, state and bubble layout depend on it.'
     )
 
     say = re.search(r"function renderSay\(\) \{(.*?)\n\}", pet_js, re.S)

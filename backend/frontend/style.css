@@ -946,12 +946,6 @@ h3 { font-size: 17px; }
 .pet-state[data-state="done"] { color: var(--success); }
 .pet-state.is-stale { opacity: .55; }   /* 接口 500：保持当前图，只把标签变灰 */
 
-.pet-mood {
-    margin: 0;
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.5;
-}
 
 /* ---------- 照片当形象（07 §3 v1.5） ----------
    `.pet-art` 的 src 换成 photo_url 之后，圆角裁一下 —— 照片是矩形，
@@ -987,12 +981,12 @@ h3 { font-size: 17px; }
     transform: rotate(45deg);
 }
 
-/* ---------- 性格角标（07 §3 v1.6） ----------
-   用户自己填的那句话（`personality_text`），钉在气泡右上角。
-   ⚠️ **必须绝对定位**：卡片高度固定 120px（`05` §6.1.1），右下角已经有名字 / 状态 /
-   气泡 / 心情四行；再加一行会把 mood 裁掉 —— 而且**看起来只是"没显示"**，不会报错。
-   ⚠️ 文案来自 `data-trait`（`pet.js` 的 `renderSay()` 设置），
-   所以**不新增 DOM 节点**，清空性格时删掉属性即可整块消失。 */
+/* Personality badge:
+   - Content comes from data-trait, set by renderSay().
+   - Absolute positioning keeps the fixed-height card layout stable.
+   - No additional DOM node is required.
+   - Removing data-trait hides the badge.
+*/
 .pet-say[data-trait]::after {
     content: attr(data-trait);
     position: absolute;

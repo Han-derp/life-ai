@@ -71,15 +71,14 @@ const DONE_WINDOW_MS = 10000;
 
 // 两个事实端点 60 秒缓存：5 秒轮询的是"缓存里的结论"，不是网络（06 §6）
 const FACTS_TTL_MS = 60000;
-const MOOD_REFRESH_MS = 300000;
+
 
 // 夜间窗口只出现在这一处（06 §5）
 const REST_WINDOW = { startHour: 23, endHour: 6 };
 
-// A 的 `GET /pet/appearance` **还没上线**（`api/v1/pet.py` 只有 `/state`）。
-// 上线后把这里改成 "/pet/appearance" 即可：下面的映射表与 rest 叠加规则都已按
-// 06 §2.2 / §5 的现行口径写好，不用返工。
-const APPEARANCE_URL = null;
+// GET /api/v1/pet/appearance returns the server-derived appearance state.
+// Night-time rest remains a frontend-only presentation state.
+const APPEARANCE_URL = "/pet/appearance";
 
 // 照片（07 §3 v1.5 / 08 §3.1）：有照片时**它就是卡片上的形象**（`.pet-art` 的 src）——
 // 但仍不参与状态、不参与选角、不发给任何模型；四态由 `.pet-say` 气泡说清。
@@ -171,7 +170,7 @@ function remainingMinutes() {
     return Math.max(1, Math.ceil((planned - elapsed) / 60));
 }
 
-// 只有 APPEARANCE_URL 非空时才会真的发请求；现在恒为 null（端点不存在）。
+// GET /api/v1/pet/appearance 提供当前外观状态；请求失败时回退到本地事实计算。
 async function loadAppearance() {
     if (!APPEARANCE_URL) return;
     try {
@@ -439,23 +438,6 @@ async function loadProfile() {
     }
 }
 
-/* ---------- 4. 心情：另一条线，别和状态混（07 §5.4） ---------- */
-
-async function loadMood() {
-    if (!ui) return;
-    try {
-        const mood = await get("/pet/state");
-        const label = typeof mood?.label === "string" ? mood.label.trim() : "";
-        if (!label) throw new Error("mood label 为空");
-        ui.mood.textContent = label;    // 原样显示，不改写、不加工
-        ui.mood.hidden = false;
-    } catch (error) {
-        // 拿不到就整行隐藏：不占位、不显示英文 key、不拿 mood 冒充状态
-        ui.mood.textContent = "";
-        ui.mood.hidden = true;
-    }
-}
-
 /* ---------- 5. 主循环：5 秒一次（06 §4），后台不跑 ---------- */
 
 async function refresh({ force = false } = {}) {
@@ -512,12 +494,10 @@ export function initPet() {
     const photo = card?.querySelector(".pet-photo");
     const name = card?.querySelector(".pet-name");
     const state = card?.querySelector(".pet-state");
-    const mood = card?.querySelector(".pet-mood");
     const say = card?.querySelector(".pet-say");
-    if (!card || !figure || !art || !name || !state || !mood) return;
+    if (!card || !figure || !art || !name || !state) return;
 
-    ui = { card, figure, art, meta, photo, name, state, mood, say };
-
+    ui = { card, figure, art, meta, photo, name, state, say };
     // `data-preset` **只挂在 .pet-figure 上**（一处真值）；值用 preset_key，
     // 不是 personality_key、不是中文名（07 §3 第 3 条）。默认 nuomi。
     presetKey = PRESETS[figure.dataset.preset] ? figure.dataset.preset : "nuomi";
@@ -564,11 +544,9 @@ export function initPet() {
     });
 
     void loadProfile();
-    void loadMood();
     void preloadArt();
     void refresh({ force: true });
     setInterval(() => { if (!document.hidden) void refresh(); }, POLL_MS);
-    setInterval(() => { if (!document.hidden) void loadMood(); }, MOOD_REFRESH_MS);
 }
 
 /* ---------- 7. 上传 / 删除：给设置页用的两个函数（07 §12 差异 1 / 08 §4） ----------
