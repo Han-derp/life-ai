@@ -131,6 +131,43 @@ class ImpressionReviseRequest(BaseModel):
     confidence: float | None = Field(default=None, ge=0, le=1)
 
 
+ImpressionPermissionPurpose = Literal["planning", "companionship"]
+ImpressionPermissionStatus = Literal["not_granted", "granted", "revoked", "suspended"]
+
+
+class ImpressionPermissionUpdate(BaseModel):
+    """显式授予或撤销某一种用途的权限。"""
+
+    authorized: bool
+
+
+class ImpressionPermissionStateResponse(BaseModel):
+    purpose: ImpressionPermissionPurpose
+    status: ImpressionPermissionStatus = "not_granted"
+    authorized: bool = False
+    reason: str | None = None
+    updated_at: str | None = None
+
+
+class ImpressionUsagePermissionsResponse(BaseModel):
+    planning: ImpressionPermissionStateResponse = Field(
+        default_factory=lambda: ImpressionPermissionStateResponse(purpose="planning")
+    )
+    companionship: ImpressionPermissionStateResponse = Field(
+        default_factory=lambda: ImpressionPermissionStateResponse(purpose="companionship")
+    )
+
+
+class ImpressionPermissionEventResponse(BaseModel):
+    id: int
+    impression_id: int
+    purpose: ImpressionPermissionPurpose
+    previous_status: ImpressionPermissionStatus
+    status: ImpressionPermissionStatus
+    reason: str
+    created_at: str
+
+
 class ImpressionResponse(BaseModel):
     id: int
     content: str
@@ -141,6 +178,9 @@ class ImpressionResponse(BaseModel):
     counterexamples: int
     superseded_by: int | None
     needs_revision: bool  # 反例攒够 3 次（计算属性，不是存字段）
+    usage_permissions: ImpressionUsagePermissionsResponse = Field(
+        default_factory=ImpressionUsagePermissionsResponse
+    )
     evidence: list[ObservationResponse] = Field(default_factory=list)
     excluded: bool = False
 

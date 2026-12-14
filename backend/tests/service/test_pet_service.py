@@ -302,15 +302,15 @@ def test_recent_completion_has_priority_over_ongoing_schedule(client):
 
 def test_migration_020_creates_single_profile_table(client):
     with get_connection() as conn:
-        version = conn.execute(
-            "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0]
+        migration_020_applied = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = 20"
+        ).fetchone() is not None
         columns = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(pet_profiles)")
         }
 
-    assert version == 20
+    assert migration_020_applied
     assert columns == {
         "id", "preset_key", "photo_ref", "display_name",
         "personality_key", "personality_text", "created_at", "updated_at",

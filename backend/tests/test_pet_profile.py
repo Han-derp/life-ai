@@ -264,9 +264,9 @@ def test_backup_zip_includes_pet_photo_and_database(client, isolated_pets_dir, t
 
 def test_migration_020_creates_pet_profiles_and_smoke_test_tracks_it(client):
     with get_connection() as conn:
-        version = conn.execute(
-            "SELECT MAX(version) FROM schema_migrations"
-        ).fetchone()[0]
+        migration_020_applied = conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = 20"
+        ).fetchone() is not None
         tables = {
             row["name"]
             for row in conn.execute(
@@ -274,11 +274,11 @@ def test_migration_020_creates_pet_profiles_and_smoke_test_tracks_it(client):
             ).fetchall()
         }
 
-    assert version == 20
+    assert migration_020_applied
     assert "pet_profiles" in tables
 
     smoke_test = (
         Path(__file__).resolve().parents[1] / "scripts" / "smoke_test.py"
     ).read_text("utf-8")
     assert '"pet_profiles"' in smoke_test
-    assert "EXPECTED_SCHEMA_VERSION = 20" in smoke_test
+    assert "EXPECTED_SCHEMA_VERSION = 21" in smoke_test

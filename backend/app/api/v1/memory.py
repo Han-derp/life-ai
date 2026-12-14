@@ -5,6 +5,9 @@ from app.schemas.memory import (
     ImpressionCounterexampleRequest,
     ImpressionCreate,
     ImpressionLineageResponse,
+    ImpressionPermissionEventResponse,
+    ImpressionPermissionPurpose,
+    ImpressionPermissionUpdate,
     ImpressionResponse,
     ImpressionReviseRequest,
     ObservationCreate,
@@ -145,6 +148,25 @@ def post_impression(data: ImpressionCreate):
 @router.get("/impressions/{impression_id}", response_model=ImpressionResponse)
 def get_impression(impression_id: int):
     return memory_service.get_impression(impression_id)
+
+
+@router.put(
+    "/impressions/{impression_id}/permissions/{purpose}",
+    response_model=ImpressionResponse,
+)
+def put_impression_permission(
+    impression_id: int, purpose: ImpressionPermissionPurpose, data: ImpressionPermissionUpdate
+):
+    """分别授权或撤销规划 / 陪伴用途；不因认同印象而自动授权。"""
+    return memory_service.set_impression_permission(impression_id, purpose, data.authorized)
+
+
+@router.get(
+    "/impressions/{impression_id}/permission-history",
+    response_model=list[ImpressionPermissionEventResponse],
+)
+def get_impression_permission_history(impression_id: int):
+    return memory_service.list_impression_permission_history(impression_id)
 
 
 @router.post("/impressions/{impression_id}/attitude", response_model=ImpressionResponse)

@@ -56,10 +56,12 @@ EXPECTED_TABLES = {
     "action_plans",
     "action_plan_steps",
     "pet_profiles",
+    "impression_usage_permissions",
+    "impression_permission_events",
 }
 
 # 每次新增 migration 都要同步这里；020 新增 pet_profiles。
-EXPECTED_SCHEMA_VERSION = 20
+EXPECTED_SCHEMA_VERSION = 21
 
 
 def check_database():

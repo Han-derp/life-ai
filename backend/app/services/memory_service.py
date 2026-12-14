@@ -800,6 +800,7 @@ COUNTEREXAMPLE_CONFIDENCE_STEP = 0.2
 
 # 态度（§4.3-C）。注意：**没有"删除印象"这个动作**——事实可以删，判断只能标异议。
 IMPRESSION_ATTITUDES = ("none", "agreed", "disputed")
+IMPRESSION_PERMISSION_PURPOSES = ("planning", "companionship")
 
 
 def _validate_observation_ids(conn, observation_ids: list[int]) -> None:
@@ -852,6 +853,72 @@ def _impression_evidence(conn, impression_id: int) -> list[dict]:
     return result
 
 
+def _impression_usage_permissions(conn, impression_id: int) -> dict:
+    rows = conn.execute(
+        "SELECT purpose, status, reason, updated_at FROM impression_usage_permissions WHERE impression_id = ?",
+        (impression_id,),
+    ).fetchall()
+    by_purpose = {row["purpose"]: row for row in rows}
+    result = {}
+    for purpose in IMPRESSION_PERMISSION_PURPOSES:
+        row = by_purpose.get(purpose)
+        status = row["status"] if row is not None else "not_granted"
+        result[purpose] = {
+            "purpose": purpose,
+            "status": status,
+            "authorized": status == "granted",
+            "reason": row["reason"] if row is not None else None,
+            "updated_at": row["updated_at"] if row is not None else None,
+        }
+    return result
+
+
+def _set_impression_permission_state(
+    conn, impression_id: int, purpose: str, status: str, reason: str, now: str
+) -> None:
+    current = conn.execute(
+        "SELECT status, reason FROM impression_usage_permissions WHERE impression_id = ? AND purpose = ?",
+        (impression_id, purpose),
+    ).fetchone()
+    previous_status = current["status"] if current is not None else "not_granted"
+    if current is not None and previous_status == status and current["reason"] == reason:
+        return
+    if current is None:
+        conn.execute(
+            """INSERT INTO impression_usage_permissions
+               (impression_id, purpose, status, reason, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (impression_id, purpose, status, reason, now, now),
+        )
+    else:
+        conn.execute(
+            """UPDATE impression_usage_permissions
+               SET status = ?, reason = ?, updated_at = ?
+               WHERE impression_id = ? AND purpose = ?""",
+            (status, reason, now, impression_id, purpose),
+        )
+    conn.execute(
+        """INSERT INTO impression_permission_events
+           (impression_id, purpose, previous_status, status, reason, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (impression_id, purpose, previous_status, status, reason, now),
+    )
+
+
+def _transition_existing_permissions(
+    conn, impression_id: int, *, from_status: str, to_status: str,
+    reason: str, now: str,
+) -> None:
+    rows = conn.execute(
+        "SELECT purpose FROM impression_usage_permissions WHERE impression_id = ? AND status = ?",
+        (impression_id, from_status),
+    ).fetchall()
+    for row in rows:
+        _set_impression_permission_state(
+            conn, impression_id, row["purpose"], to_status, reason, now
+        )
+
+
 def _impression_dict(conn, row) -> dict:
     counterexamples = row["counterexamples"]
     return {
@@ -869,6 +936,7 @@ def _impression_dict(conn, row) -> dict:
         ),
         "evidence": _impression_evidence(conn, row["id"]),
         "excluded": row["excluded_at"] is not None,
+        "usage_permissions": _impression_usage_permissions(conn, row["id"]),
     }
 
 
@@ -953,6 +1021,58 @@ def get_impression(impression_id: int) -> dict:
         return _impression_dict(conn, _get_impression_row(conn, impression_id))
 
 
+def set_impression_permission(impression_id: int, purpose: str, authorized: bool) -> dict:
+    """显式授权 / 撤销某条印象在规划或陪伴场景中的使用。"""
+    if purpose not in IMPRESSION_PERMISSION_PURPOSES:
+        raise DomainValidationError(f"不支持的印象用途：{purpose}")
+    now = _now_iso()
+    with get_connection() as conn:
+        row = _get_impression_row(conn, impression_id)
+        if row["status"] == "superseded":
+            raise DomainValidationError("旧版本印象不能再修改授权。")
+        if authorized:
+            if row["status"] == "disputed" or row["attitude"] == "disputed":
+                raise DomainValidationError("你已对这条印象提出异议，暂时不能授权使用。")
+            if row["excluded_at"] is not None:
+                raise DomainValidationError("这条印象已被排除，不能授权使用。")
+            if row["counterexamples"] >= REVISION_THRESHOLD:
+                raise DomainValidationError("这条印象需要先修订，暂时不能授权使用。")
+            status, reason = "granted", "用户主动授权"
+        else:
+            status, reason = "revoked", "用户主动撤销"
+        _set_impression_permission_state(conn, impression_id, purpose, status, reason, now)
+        return _impression_dict(conn, _get_impression_row(conn, impression_id))
+
+
+def list_impression_permission_history(impression_id: int) -> list[dict]:
+    """返回单条印象的授权变更历史，按发生顺序排列。"""
+    with get_connection() as conn:
+        _get_impression_row(conn, impression_id)
+        rows = conn.execute(
+            """SELECT id, impression_id, purpose, previous_status, status, reason, created_at
+               FROM impression_permission_events WHERE impression_id = ? ORDER BY id ASC""",
+            (impression_id,),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def list_authorized_impressions(purpose: str) -> list[dict]:
+    """P2 的统一安全入口：只返回当前明确获准且仍有效的印象。"""
+    if purpose not in IMPRESSION_PERMISSION_PURPOSES:
+        raise DomainValidationError(f"不支持的印象用途：{purpose}")
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT i.* FROM impressions AS i
+               JOIN impression_usage_permissions AS p ON p.impression_id = i.id
+               WHERE p.purpose = ? AND p.status = 'granted'
+                 AND i.status = 'active' AND i.attitude != 'disputed'
+                 AND i.excluded_at IS NULL AND i.counterexamples < ?
+               ORDER BY i.id DESC""",
+            (purpose, REVISION_THRESHOLD),
+        ).fetchall()
+        return [_impression_dict(conn, row) for row in rows]
+
+
 def set_impression_attitude(impression_id: int, attitude: str) -> dict:
     """标记你对这条印象的态度（MEMORY_DESIGN §4.3-C）。
 
@@ -970,6 +1090,7 @@ def set_impression_attitude(impression_id: int, attitude: str) -> dict:
         if row["status"] == "superseded":
             raise DomainValidationError("这一代印象已被取代，不能再标态度。")
 
+        now = _now_iso()
         status = "disputed" if attitude == "disputed" else "active"
         conn.execute(
             """
@@ -977,8 +1098,14 @@ def set_impression_attitude(impression_id: int, attitude: str) -> dict:
             SET attitude = ?, status = ?, updated_at = ?
             WHERE id = ?
             """,
-            (attitude, status, _now_iso(), impression_id),
+            (attitude, status, now, impression_id),
         )
+        if attitude == "disputed":
+            for previous in ("granted", "suspended"):
+                _transition_existing_permissions(
+                    conn, impression_id, from_status=previous, to_status="revoked",
+                    reason="用户对这条印象提出异议", now=now,
+                )
         return _impression_dict(conn, _get_impression_row(conn, impression_id))
 
 
@@ -1101,6 +1228,12 @@ def record_counterexample(
                 (impression_id, observation_id, now),
             )
 
+        if count >= REVISION_THRESHOLD:
+            _transition_existing_permissions(
+                conn, impression_id, from_status="granted", to_status="suspended",
+                reason="反例累计达到修订阈值", now=now,
+            )
+
         return _impression_dict(conn, _get_impression_row(conn, impression_id))
 
 
@@ -1171,6 +1304,12 @@ def revise_impression(
             """,
             (new_id, now, impression_id),
         )
+
+        for previous in ("granted", "suspended"):
+            _transition_existing_permissions(
+                conn, impression_id, from_status=previous, to_status="revoked",
+                reason="印象已生成新版本", now=now,
+            )
 
         return _impression_dict(conn, _get_impression_row(conn, new_id))
 

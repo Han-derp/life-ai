@@ -1138,6 +1138,37 @@ CREATE TABLE IF NOT EXISTS pet_profiles (
 """
 
 
+# 021：L3 印象用途授权。规划与陪伴独立授权，状态变更可追溯。
+MIGRATION_021 = """
+CREATE TABLE IF NOT EXISTS impression_usage_permissions (
+    impression_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('planning', 'companionship')),
+    status TEXT NOT NULL CHECK (status IN ('granted', 'revoked', 'suspended')),
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (impression_id, purpose),
+    FOREIGN KEY (impression_id) REFERENCES impressions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_impression_usage_permissions_lookup
+    ON impression_usage_permissions(purpose, status, impression_id);
+
+CREATE TABLE IF NOT EXISTS impression_permission_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    impression_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('planning', 'companionship')),
+    previous_status TEXT NOT NULL
+        CHECK (previous_status IN ('not_granted', 'granted', 'revoked', 'suspended')),
+    status TEXT NOT NULL CHECK (status IN ('granted', 'revoked', 'suspended')),
+    reason TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (impression_id, purpose)
+        REFERENCES impression_usage_permissions(impression_id, purpose)
+        ON DELETE CASCADE
+);
+"""
+
 # 顺序执行的迁移：(版本号, SQL)。新增迁移只能追加；
 # 已发布的脚本不可修改，否则"已升级的库"与"新建的库"会不一致。
 _MIGRATIONS: tuple[tuple[int, str], ...] = (
@@ -1161,6 +1192,7 @@ _MIGRATIONS: tuple[tuple[int, str], ...] = (
     (18, MIGRATION_018),
     (19, MIGRATION_019),
     (20, MIGRATION_020),
+    (21, MIGRATION_021),
 )
 
 
