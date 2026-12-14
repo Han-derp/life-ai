@@ -5,6 +5,7 @@ from app.schemas.action_plan import (
     ActionPlanDraftRequest,
     ActionPlanDraftResponse,
     ActionPlanResponse,
+    ActionPlanUpdate,
     ActionPlanStepOut,
     StepAdjustRequest,
     StepMaterializeRequest,
@@ -44,6 +45,29 @@ def post_action_plan_draft(data: ActionPlanDraftRequest):
 def get_action_plan(plan_id: int):
     """一份计划的**完整**状态 ✓ —— 含 `executable_steps` ✓。"""
     return action_plan_service.get_plan(plan_id)
+
+
+@router.patch("/{plan_id}", response_model=ActionPlanResponse)
+def patch_action_plan(plan_id: int, data: ActionPlanUpdate):
+    return action_plan_service.update_plan(plan_id, data)
+
+
+@router.delete("/{plan_id}")
+def delete_action_plan(plan_id: int):
+    """删除尚未确认且没有执行记录的草稿。"""
+    return action_plan_service.delete_plan(plan_id)
+
+
+@router.post("/{plan_id}/cancel", response_model=ActionPlanResponse)
+def post_cancel_action_plan(plan_id: int):
+    """结束计划并保留执行记录与已创建的 DDL / 日程。"""
+    return action_plan_service.cancel_plan(plan_id)
+
+
+@router.delete("/{plan_id}/steps/{step_id}", response_model=ActionPlanResponse)
+def delete_action_plan_step(plan_id: int, step_id: int):
+    """删除尚未开始且没有执行记录的一步。"""
+    return action_plan_service.delete_step(plan_id, step_id)
 
 
 @router.post("/{plan_id}/confirm", response_model=ActionPlanResponse)

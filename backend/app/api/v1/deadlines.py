@@ -15,6 +15,7 @@ from app.services.deadline_service import (
     get_deadline,
     list_deadlines,
     remove_deadline,
+    reopen_deadline,
     suggest_deadline_breakdown,
     update_deadline,
 )
@@ -45,6 +46,11 @@ def patch_deadline(deadline_id: int, data: DeadlineUpdate):
 @router.post("/{deadline_id}/complete", response_model=DeadlineResponse)
 def post_complete_deadline(deadline_id: int):
     return complete_deadline(deadline_id)
+
+
+@router.post("/{deadline_id}/reopen", response_model=DeadlineResponse)
+def post_reopen_deadline(deadline_id: int):
+    return reopen_deadline(deadline_id)
 
 
 @router.delete("/{deadline_id}")

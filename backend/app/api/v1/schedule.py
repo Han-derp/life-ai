@@ -7,6 +7,7 @@ from app.services.schedule_service import (
     create_schedule,
     list_schedule_for_date,
     list_schedules,
+    reopen_schedule,
     update_schedule,
 )
 
@@ -45,3 +46,8 @@ def post_complete_schedule(event_id: int):
 @router.post("/{event_id}/cancel", response_model=ScheduleResponse)
 def post_cancel_schedule(event_id: int):
     return cancel_schedule(event_id)
+
+
+@router.post("/{event_id}/reopen", response_model=ScheduleResponse)
+def post_reopen_schedule(event_id: int):
+    return reopen_schedule(event_id)

@@ -65,10 +65,20 @@ def start_pomodoro(data: PomodoroStart) -> dict:
                 raise NotFoundError("绑定的 DDL 不存在。")
         if data.action_step_id is not None:
             exists = conn.execute(
-                "SELECT id FROM action_plan_steps WHERE id = ?", (data.action_step_id,)
+                """
+                SELECT s.id, s.status AS step_status, p.status AS plan_status
+                FROM action_plan_steps AS s
+                JOIN action_plans AS p ON p.id = s.plan_id
+                WHERE s.id = ?
+                """,
+                (data.action_step_id,),
             ).fetchone()
             if exists is None:
                 raise NotFoundError("绑定的行动步骤不存在。")
+            if exists["plan_status"] not in {"confirmed", "active"}:
+                raise DomainValidationError("关联的行动计划尚未确认或已经结束，不能启动番茄。")
+            if exists["step_status"] != "active":
+                raise DomainValidationError("请先开始这一步，再启动关联番茄。")
 
         cursor = conn.execute(
             """
@@ -147,30 +157,60 @@ def resume_pomodoro(session_id):
     return _set_paused(session_id, False)
 
 
+def _close_in_transaction(conn, session_id, status, now):
+    """Close a session using the caller's transaction and timestamp."""
+    stamp = to_utc_iso(now)
+    row = _load(conn, session_id)
+    if row["status"] == status:
+        return _row_to_dict(conn, row)
+    if row["status"] != "running":
+        raise DomainValidationError("番茄已结束，不能更改结束方式。")
+
+    focus, wall = _durations(row, now)
+    conn.execute(
+        """UPDATE pomodoro_sessions
+           SET ended_at=?, actual_minutes=?, focus_seconds=?, elapsed_seconds=?,
+               status=?, updated_at=? WHERE id=?""",
+        (stamp, ceil(focus / 60), focus, wall, status, stamp, session_id),
+    )
+    conn.execute(
+        """INSERT INTO timeline_events
+           (title,start_at,end_at,source_type,source_id,note,created_at,updated_at)
+           VALUES (?,?,?,'pomodoro',?,?,?,?)""",
+        (
+            _target_label(conn, row), row["started_at"], stamp, session_id,
+            f"计入专注 {focus} 秒；经过 {wall} 秒；{status}", stamp, stamp,
+        ),
+    )
+    # Persist session, timeline and step totals atomically; retries cannot add twice.
+    conn.execute(
+        """UPDATE action_plan_steps SET actual_seconds=actual_seconds+?,
+           actual_minutes=CAST((actual_seconds+?+59)/60 AS INTEGER),
+           pomodoro_count=pomodoro_count+1,updated_at=? WHERE id=?""",
+        (focus, focus, stamp, row["action_step_id"]),
+    )
+    return _row_to_dict(conn, _load(conn, session_id))
+
+
+def cancel_running_for_plan(conn, plan_id, now):
+    """Cancel all running sessions for a plan inside the caller's transaction."""
+    sessions = conn.execute(
+        """SELECT p.id
+           FROM pomodoro_sessions AS p
+           JOIN action_plan_steps AS s ON s.id = p.action_step_id
+           WHERE s.plan_id = ? AND p.status = 'running'
+           ORDER BY p.id""",
+        (plan_id,),
+    ).fetchall()
+    for session in sessions:
+        _close_in_transaction(conn, session["id"], "cancelled", now)
+
+
 def _close(session_id, status):
     now = utc_now()
-    stamp = to_utc_iso(now)
     with get_connection() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = _load(conn, session_id)
-        if row["status"] == status:
-            return _row_to_dict(conn, row)
-        if row["status"] != "running":
-            raise DomainValidationError("番茄已结束，不能更改结束方式。")
-        focus, wall = _durations(row, now)
-        conn.execute("UPDATE pomodoro_sessions SET ended_at=?, actual_minutes=?, focus_seconds=?, elapsed_seconds=?, status=?, updated_at=? WHERE id=?",
-                     (stamp, ceil(focus/60), focus, wall, status, stamp, session_id))
-        conn.execute("""INSERT INTO timeline_events
-            (title,start_at,end_at,source_type,source_id,note,created_at,updated_at)
-            VALUES (?,?,?,'pomodoro',?,?,?,?)""",
-            (_target_label(conn,row),row["started_at"],stamp,session_id,
-             f"计入专注 {focus} 秒；经过 {wall} 秒；{status}",stamp,stamp))
-        # Persist session, timeline and step totals atomically; retries cannot add twice.
-        conn.execute("""UPDATE action_plan_steps SET actual_seconds=actual_seconds+?,
-            actual_minutes=CAST((actual_seconds+?+59)/60 AS INTEGER),
-            pomodoro_count=pomodoro_count+1,updated_at=? WHERE id=?""",
-            (focus,focus,stamp,row["action_step_id"]))
-        return _row_to_dict(conn, _load(conn,session_id))
+        return _close_in_transaction(conn, session_id, status, now)
 
 
 def finish_pomodoro(session_id):

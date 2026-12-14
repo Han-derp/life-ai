@@ -1,6 +1,6 @@
 import { get, post, put } from "./api.js";
 import { THEMES, applyTheme, currentTheme } from "./theme.js";
-import { showToast } from "./utils.js";
+import { showDialog, showToast } from "./utils.js";
 // 照片上传 / 删除走 pet.js：**绝不能**用 api.js 的 post(path, body)（它强制 JSON，
 // 会把 multipart 的 boundary 写死 → 后端 400，见 07 §12 差异 1 第 2 条）。
 import { deletePetPhoto, presetOptions, presetThumbUrl, uploadPetPhoto } from "./pet.js";
@@ -376,8 +376,8 @@ function renderPassword(status) {
     const state = document.createElement("p");
     state.className = "muted";
     state.textContent = status.password_enabled
-        ? "✅ 已启用 —— 本机和手机打开都要先输密码，别的人即使在同一网络也进不来。"
-        : "⚠️ 未设置 —— 任何能连到这台电脑的人都能看你的记忆，也能下载完整备份。";
+        ? "已启用访问密码，打开 Life AI 前需要先验证。"
+        : "尚未设置访问密码，建议只在可信的私人网络中使用。";
     box.append(state);
 
     const row = document.createElement("div");
@@ -412,8 +412,7 @@ function renderPassword(status) {
     const hint = document.createElement("p");
     hint.className = "muted";
     hint.textContent =
-        "保存后立刻生效，不用重启。⚠️ 走的是明文 HTTP —— " +
-        "别在校园网这类共享网络上开；手机用的话连自己的热点。";
+        "保存后立即生效。请避免在公共或不可信的共享网络中开放访问。";
     box.append(hint);
 }
 
@@ -492,9 +491,7 @@ async function renderPet() {
     } catch (error) {
         const note = document.createElement("p");
         note.className = "muted";
-        note.textContent =
-            `读不到宠物配置（${error.message}）。选角 / 改名 / 照片都走 /pet/profile —— ` +
-            "确认后端在跑、这个浏览器已经登录过，再刷新这一页。";
+        note.textContent = "暂时无法读取伙伴设置，请稍后刷新重试。";
         box.append(note);
         return;
     }
@@ -646,12 +643,20 @@ async function renderPet() {
         remove.type = "button";
         remove.className = "ghost-button";
         remove.textContent = "去掉照片";
-        remove.addEventListener("click", () => withBusy(remove, "正在去掉…", async () => {
+        remove.addEventListener("click", async () => {
+            const answer = await showDialog({
+                title: "移除桌宠照片？",
+                body: "照片文件会从本机删除，桌宠会恢复为预设立绘。这个操作不能撤销。",
+                options: [{ value: "remove", label: "移除照片", danger: true }],
+            });
+            if (!answer || answer.value !== "remove") return;
+            await withBusy(remove, "正在去掉…", async () => {
             await deletePetPhoto();
             document.dispatchEvent(new CustomEvent("pet:profile-changed"));
             showToast("照片去掉了，立绘回来了。", 4000);
             await renderPet();
-        }));
+            });
+        });
         photoRow.append(remove);
     }
 
@@ -660,9 +665,8 @@ async function renderPet() {
     const note = document.createElement("p");
     note.className = "muted";
     note.textContent =
-        "照片只存在这台电脑上，不会上传到任何服务器（也不会发给任何模型）。" +
-        "有照片时它就是卡片上的形象，四种状态靠旁边那句气泡说明；去掉照片就回到立绘。" +
-        (hasPhoto ? "" : "换成自己的照片之后，还可以填它是什么性格。");
+        "照片只保存在这台设备，不会发送给 AI 服务。使用照片时，它会成为伙伴形象；移除后即可恢复立绘。" +
+        (hasPhoto ? "" : "上传照片后，也可以为伙伴写一句性格描述。");
     box.append(note);
 }
 
@@ -798,7 +802,7 @@ function bindSettings() {
             if (result.suggested_tags > 0) {
                 text +=
                     `\n\nTA 建议了 ${result.suggested_tags} 个新标签。` +
-                    "匹不上现有清单时 TA **不硬塞**，只提建议 —— 去「关于TA」页批准或拒绝。";
+                    "匹不上现有清单时，糯米只会提出建议 —— 你可以到「我的记忆」页决定是否采用。";
             }
 
             if (result.checked_messages > 0 && result.created_observations === 0) {
@@ -827,7 +831,7 @@ function bindSettings() {
                 // 它**故意不新建判断**（R6），不说明会让人以为没生效。
                 box.textContent = `${result.detail}。`;
             } else if (result.generated > 0) {
-                box.textContent = `归纳出 ${result.generated} 条判断。去「关于TA」页看它带着哪些依据。`;
+                box.textContent = `整理出 ${result.generated} 条理解。可以到「我的记忆」页查看依据。`;
             } else {
                 // 说清**为什么**没做 —— 否则用户只会觉得"坏了"
                 box.textContent = result.skipped_reason || "这次没有可归纳的内容。";

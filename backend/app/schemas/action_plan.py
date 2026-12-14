@@ -43,6 +43,18 @@ class ActionPlanCreate(BaseModel):
     needs_confirmation: list[str] = Field(default_factory=list, max_length=10)
 
 
+class ActionPlanUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    reason: str | None = Field(default=None, max_length=1000)
+    minimum_plan: str | None = Field(default=None, max_length=500)
+    fallback_plan: str | None = Field(default=None, max_length=500)
+    blocking_type: str | None = Field(
+        default=None, pattern="^(" + "|".join(BLOCKING_TYPES) + ")$"
+    )
+    assumptions: list[str] | None = Field(default=None, max_length=10)
+    needs_confirmation: list[str] | None = Field(default=None, max_length=10)
+
+
 class ActionPlanResponse(ActionPlanCreate):
     id: int
     status: str

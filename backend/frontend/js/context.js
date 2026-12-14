@@ -20,12 +20,7 @@ function renderPersona(persona) {
         option.selected = item.name === persona.active;
         select.appendChild(option);
     }
-    const display = persona.active_display_name || persona.active;
-    const title = el("chat-persona-title");
-    if (title) title.textContent = display;
-    // 导航里的标签也跟着人格走，否则换了人格它还是旧名字
-    const tab = el("chat-tab");
-    if (tab) tab.textContent = display;
+    // 人格是内部配置；用户看到的伙伴名称与聊天入口保持稳定，不暴露人格文件名。
 }
 
 export async function loadPersona() {

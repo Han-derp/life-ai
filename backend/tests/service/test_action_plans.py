@@ -16,7 +16,7 @@ import pytest
 from app.core.exceptions import DomainValidationError, ExternalServiceError
 from app.database.connection import get_connection
 from app.llm import factory
-from app.schemas.action_plan import ActionPlanCreate, ActionStep
+from app.schemas.action_plan import ActionPlanCreate, ActionPlanUpdate, ActionStep
 from app.services import (
     action_plan_ai_service,
     action_plan_context_service,
@@ -366,3 +366,20 @@ def test_context_budget_prioritizes_oldest_active_step_across_plans():
     assert retained == [(202, 2001)]
     assert payload["omitted"]["executable_steps"] == 1
     assert len(serialized) <= 2000
+
+
+def test_edit_plan_text_preserves_executable_step_state(client):
+    plan = action_plan_service.create_plan(_plan())
+    step = plan["executable_steps"][0]
+    from app.services.action_step_service import start_step
+    start_step(plan["id"], step["id"])
+    updated = action_plan_service.update_plan(
+        plan["id"],
+        ActionPlanUpdate(
+            title="修改后的计划", reason=None, minimum_plan="只做第一题"
+        ),
+    )
+    assert updated["title"] == "修改后的计划"
+    assert updated["reason"] is None
+    assert updated["minimum_plan"] == "只做第一题"
+    assert updated["executable_steps"][0]["status"] == "active"

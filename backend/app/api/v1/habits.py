@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Query, Response
 
-from app.schemas.habit import HabitCreate, HabitLogRequest, HabitTodayResponse
+from app.schemas.habit import HabitCreate, HabitLogRequest, HabitTodayResponse, HabitUpdate
 from app.services.habit_service import (
     archive_habit,
     create_habit,
@@ -9,6 +9,7 @@ from app.services.habit_service import (
     log_habit,
     remove_habit,
     restore_habit,
+    update_habit,
 )
 
 router = APIRouter(prefix="/habits", tags=["habits"])
@@ -31,6 +32,11 @@ def get_habits(status: str | None = Query(default=None), local_date: str | None 
 @router.post("", response_model=HabitTodayResponse, status_code=201)
 def post_habit(data: HabitCreate):
     return create_habit(data)
+
+
+@router.patch("/{habit_id}", response_model=HabitTodayResponse)
+def patch_habit(habit_id: int, data: HabitUpdate):
+    return update_habit(habit_id, data)
 
 
 @router.post("/{habit_id}/log", response_model=HabitTodayResponse)

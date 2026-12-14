@@ -100,9 +100,11 @@ def list_reminders() -> list[dict]:
 
         for row in conn.execute(
             """
-            SELECT id, plan_id, title FROM action_plan_steps
-            WHERE status = 'active' AND started_at IS NOT NULL AND started_at < ?
-            ORDER BY started_at ASC LIMIT ?
+            SELECT s.id, s.plan_id, s.title FROM action_plan_steps AS s
+            JOIN action_plans AS p ON p.id = s.plan_id
+            WHERE s.status = 'active' AND p.status != 'cancelled'
+              AND s.started_at IS NOT NULL AND s.started_at < ?
+            ORDER BY s.started_at ASC LIMIT ?
             """,
             (stale_cutoff, _MAX),
         ).fetchall():

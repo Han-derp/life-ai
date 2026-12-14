@@ -1,4 +1,4 @@
-import { get, post } from "./api.js";
+import { get, post, patch, remove } from "./api.js";
 import { showDialog, showToast } from "./utils.js";
 import { refreshToday } from "./today.js";
 
@@ -48,6 +48,21 @@ function smallButton(text, onClick, danger = false) {
     return button;
 }
 
+function moreMenu(buttons, label = "更多") {
+    const details = document.createElement("details");
+    details.className = "action-more-menu";
+    const summary = document.createElement("summary");
+    summary.textContent = label;
+    const menu = document.createElement("div");
+    menu.className = "action-more-menu-items";
+    for (const button of buttons.filter(Boolean)) {
+        button.addEventListener("click", () => { details.open = false; });
+        menu.append(button);
+    }
+    details.append(summary, menu);
+    return details;
+}
+
 /** 一步的按钮 ✓ —— **按状态出现** ✓（不是五个全堆上去 ✗）。 */
 function stepButtons(plan, step) {
     const box = document.createElement("span");
@@ -63,25 +78,58 @@ function stepButtons(plan, step) {
         }
     };
 
+    if (plan.status === "cancelled") {
+        const note = document.createElement("span");
+        note.className = "action-step-meta";
+        note.textContent = "计划已结束";
+        box.append(note);
+        return box;
+    }
+
     const base = `/action-plans/${plan.id}/steps/${step.id}`;
+    const canExecute = ["confirmed", "active"].includes(plan.status);
+    const secondary = [];
 
     if (step.status === "pending") {
-        box.append(smallButton("开始", call(`${base}/start`)));
-        box.append(smallButton("开始番茄", () => startPomodoro(plan, step)));
-        if (!step.deadline_id && !step.schedule_id) {
-            box.append(smallButton("放日程", () => materializeStep(plan, step)));
+        secondary.push(smallButton("编辑步骤", () => editStep(plan, step)));
+        if (canExecute) {
+            const start = smallButton("开始", call(`${base}/start`));
+            start.classList.add("action-primary-button");
+            box.append(start);
+            secondary.push(smallButton("开始专注", () => startPomodoro(plan, step)));
+            if (!step.deadline_id && !step.schedule_id) {
+                secondary.push(smallButton("加入日程", () => materializeStep(plan, step)));
+            }
+            secondary.push(smallButton("跳过", () => skipStep(plan, step), true));
         }
-        box.append(smallButton("跳过", () => skipStep(plan, step), true));
+        const canDelete =
+            !step.started_at &&
+            !step.deadline_id &&
+            !step.schedule_id &&
+            !(step.actual_seconds || 0) &&
+            !(step.pomodoro_count || 0) &&
+            !(step.interruption_count || 0);
+        if (canDelete) secondary.push(smallButton("删除步骤", () => deleteStep(plan, step), true));
     } else if (step.status === "active") {
-        box.append(smallButton("暂停", call(`${base}/pause`)));
-        box.append(smallButton("完成", call(`${base}/complete`, null, "已完成。")));
+        const complete = smallButton("完成", call(`${base}/complete`, null, "这一步完成啦。"));
+        complete.classList.add("action-primary-button");
+        box.append(complete);
+        secondary.push(smallButton("编辑步骤", () => editStep(plan, step)));
+        secondary.push(smallButton("暂停", call(`${base}/pause`)));
+        secondary.push(smallButton("跳过", () => skipStep(plan, step), true));
     } else if (step.status === "completed") {
         const note = document.createElement("span");
         note.className = "action-step-meta";
-        note.textContent = "✓";
+        note.textContent = "已完成";
+        box.append(note);
+    } else if (step.status === "skipped") {
+        const note = document.createElement("span");
+        note.className = "action-step-meta";
+        note.textContent = "已跳过";
         box.append(note);
     }
 
+    if (secondary.length) box.append(moreMenu(secondary));
     return box;
 }
 
@@ -109,6 +157,121 @@ async function startPomodoro(plan, step) {
     }
 }
 
+async function editPlan(plan) {
+    const ask = async (title, body, value) => showDialog({
+        title, body, input: { value: value || "" },
+        options: [{ value: "save", label: "下一步" }],
+    });
+    const title = await ask("修改计划标题", "", plan.title);
+    if (!title || title.value !== "save" || !title.text.trim()) return;
+    const reason = await ask("修改计划说明", "留空可以清除这段说明。", plan.reason);
+    if (!reason || reason.value !== "save") return;
+    const minimum = await ask("修改最低完成版本", "留空可以清除。", plan.minimum_plan);
+    if (!minimum || minimum.value !== "save") return;
+    const fallback = await ask("修改备用方案", "留空可以清除。", plan.fallback_plan);
+    if (!fallback || fallback.value !== "save") return;
+    try {
+        await patch(`/action-plans/${plan.id}`, {
+            title: title.text.trim(),
+            reason: reason.text.trim() || null,
+            minimum_plan: minimum.text.trim() || null,
+            fallback_plan: fallback.text.trim() || null,
+        });
+        showToast("计划内容已更新，执行进度保持不变。", 4000);
+        await loadPlans();
+    } catch (error) {
+        showToast(error.message, 5000);
+    }
+}
+
+async function deleteDraftPlan(plan) {
+    const ask = await showDialog({
+        title: "删除这份草稿？",
+        body: "这份计划还没有确认，也没有执行记录。删除后草稿及其步骤将永久移除，无法恢复。",
+        options: [{ value: "delete", label: "删除草稿", danger: true }],
+    });
+    if (!ask || ask.value !== "delete") return;
+    try {
+        await remove(`/action-plans/${plan.id}`);
+        expandedPlans.delete(plan.id);
+        showToast("草稿已删除。", 3000);
+        await loadPlans();
+    } catch (error) {
+        showToast(error.message, 5000);
+    }
+}
+
+async function cancelPlan(plan) {
+    const ask = await showDialog({
+        title: "结束这份计划？",
+        body: "计划会移入历史记录，未完成步骤将停止执行。已记录的专注时间会保留，已经创建的 DDL 和日程也不会被删除。",
+        options: [{ value: "cancel", label: "结束计划", danger: true }],
+    });
+    if (!ask || ask.value !== "cancel") return;
+    try {
+        await post(`/action-plans/${plan.id}/cancel`, {});
+        expandedPlans.set(plan.id, false);
+        showToast("计划已结束，相关记录已保留。", 4000);
+        await loadPlans();
+    } catch (error) {
+        showToast(error.message, 5000);
+    }
+}
+
+function planMoreMenu(plan) {
+    const actions = [smallButton("编辑计划", () => editPlan(plan))];
+    if (plan.status === "draft") {
+        const hasExecution = (plan.executable_steps || []).some((step) =>
+            step.status !== "pending" ||
+            step.started_at ||
+            step.deadline_id ||
+            step.schedule_id ||
+            (step.actual_seconds || 0) > 0 ||
+            (step.pomodoro_count || 0) > 0 ||
+            (step.interruption_count || 0) > 0
+        );
+        if (hasExecution) {
+            actions.push(smallButton("结束并保留记录", () => cancelPlan(plan), true));
+        } else {
+            actions.push(smallButton("删除草稿", () => deleteDraftPlan(plan), true));
+        }
+    } else if (["confirmed", "active"].includes(plan.status)) {
+        actions.push(smallButton("结束计划", () => cancelPlan(plan), true));
+    }
+    return moreMenu(actions);
+}
+
+async function editStep(plan, step) {
+    const title = await showDialog({
+        title: "修改步骤内容",
+        body: "可以调整这一步的标题。",
+        input: { value: step.title },
+        options: [{ value: "next", label: "下一步" }],
+    });
+    if (!title || title.value !== "next" || !title.text.trim()) return;
+    const minutes = await showDialog({
+        title: "调整预计用时",
+        body: "请输入 1–480 分钟。",
+        input: { value: String(step.estimated_minutes ?? step.minutes ?? 25) },
+        options: [{ value: "save", label: "保存修改" }],
+    });
+    if (!minutes || minutes.value !== "save") return;
+    const value = Number(minutes.text);
+    if (!Number.isInteger(value) || value < 1 || value > 480) {
+        showToast("预计用时需为 1–480 的整数。", 4000);
+        return;
+    }
+    try {
+        await post(`/action-plans/${plan.id}/steps/${step.id}/adjust`, {
+            title: title.text.trim(), minutes: value,
+        });
+        showToast("步骤内容已更新。", 3000);
+        await loadPlans();
+    } catch (error) {
+        showToast(error.message, 5000);
+    }
+}
+
 async function skipStep(plan, step) {
     const ask = await showDialog({
         title: "跳过这一步",
@@ -122,6 +285,22 @@ async function skipStep(plan, step) {
             reason: (ask.text || "").trim() || null,
         });
         showToast("已跳过。", 3000);
+        await loadPlans();
+    } catch (error) {
+        showToast(error.message, 5000);
+    }
+}
+
+async function deleteStep(plan, step) {
+    const ask = await showDialog({
+        title: "删除这一步？",
+        body: "这一步尚未开始且没有执行记录。删除后无法恢复；已经关联的 DDL 或日程不会被删除。",
+        options: [{ value: "delete", label: "删除步骤", danger: true }],
+    });
+    if (!ask || ask.value !== "delete") return;
+    try {
+        await remove(`/action-plans/${plan.id}/steps/${step.id}`);
+        showToast("这一步已删除。", 3000);
         await loadPlans();
     } catch (error) {
         showToast(error.message, 5000);
@@ -274,8 +453,14 @@ function stepRow(plan, step) {
         marks.append(markControl(plan, step, "importance", "重要"));
         marks.append(markControl(plan, step, "difficulty", "困难"));
 
+        const disclosure = document.createElement("details");
+        disclosure.className = "action-step-mark-disclosure";
+        const summary = document.createElement("summary");
+        summary.textContent = "调整重要程度与执行难度";
+        disclosure.append(summary, marks);
+
         const wrapper = document.createElement("div");
-        wrapper.append(row, marks);
+        wrapper.append(row, disclosure);
         return wrapper;
     }
 
@@ -299,95 +484,97 @@ function allStepsSettled(plan) {
     );
 }
 
-function planRow(plan) {
-    // ⚠️ **同时看状态和步骤** ✗ —— 只看 `status` 是不够的 ✓：
-    // 老数据的状态可能还是落后的 `confirmed` ✗（在 `refresh_plan_status()` 上线前做完的 ✓），
-    // 那时候卡片就收不起来 ✓（2026-10-05 用户实测发现 ✓）。
-    // `MIGRATION_019` 回填了历史数据 ✓，但界面这里也**不信任单一信号** ✓。
+function planRow(plan, { primary = false, defaultExpanded = false } = {}) {
     const settled =
         ["completed", "adjusted", "cancelled"].includes(plan.status) || allStepsSettled(plan);
-    // ⚠️ **收尾的计划默认收起** ✗（2026-10-05 用户反馈："处理之后就一直这么放着，有点丑" ✓）——
-    // 一个 7 步的计划全做完之后，它占了整屏 ✓，但你**再也不会看它第二眼** ✗。
-    const expanded = expandedPlans.get(plan.id) ?? !settled;
+    const remembered = expandedPlans.get(plan.id);
+    const expanded = remembered ?? defaultExpanded;
 
-    const row = document.createElement("div");
-    row.className = "evidence-row";
+    const card = document.createElement("article");
+    card.className = `action-plan-card${primary ? " primary-plan" : ""}`;
 
-    const body = document.createElement("div");
+    const head = document.createElement("div");
+    head.className = "action-plan-card-head";
+    const titleGroup = document.createElement("div");
+    titleGroup.style.minWidth = "0";
 
     const title = document.createElement("div");
-    title.className = "item-title";
+    title.className = "action-plan-card-title";
     title.textContent = plan.title;
-    body.append(title);
+    titleGroup.append(title);
 
     const meta = document.createElement("div");
-    meta.className = "evidence-meta muted";
+    meta.className = "action-plan-card-meta";
     const bits = [STATUS_LABELS[plan.status] || plan.status];
-    if (plan.blocking_type) {
-        bits.push(BLOCKING_LABELS[plan.blocking_type] || plan.blocking_type);
-    }
+    if (plan.blocking_type) bits.push(BLOCKING_LABELS[plan.blocking_type] || plan.blocking_type);
     const progress = planProgress(plan);
     if (progress) bits.push(progress);
     meta.textContent = bits.join(" · ");
-    body.append(meta);
+    titleGroup.append(meta);
 
-    if (!expanded) {
-        // 收起状态只留：摘要 + 「展开」✓（最低完成版本也收着 ✓，它已经在 meta 里体现过了 ✓）
-        const actions = document.createElement("div");
-        actions.className = "item-actions";
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "mini-button";
-        more.textContent = "展开";
-        more.addEventListener("click", () => {
-            expandedPlans.set(plan.id, true);
-            loadPlans();
-        });
-        actions.append(more);
-        row.append(body, actions);
-        return row;
+    const pill = statePill(plan.blocking_type);
+    head.append(titleGroup);
+    if (pill) head.append(pill);
+    card.append(head);
+
+    const steps = plan.executable_steps || [];
+    if (steps.length) {
+        const done = steps.filter((step) => step.status === "completed").length;
+        const bar = document.createElement("div");
+        bar.className = "action-plan-progress";
+        const fill = document.createElement("span");
+        fill.style.width = `${Math.round((done / steps.length) * 100)}%`;
+        bar.append(fill);
+        card.append(bar);
     }
 
-    if (plan.minimum_plan) {
+    if (expanded && plan.minimum_plan) {
         const minimum = document.createElement("div");
         minimum.className = "action-plan-minimum";
         minimum.textContent = `最低完成版本：${plan.minimum_plan}`;
-        body.append(minimum);
+        card.append(minimum);
     }
 
-    const steps = document.createElement("div");
-    steps.className = "action-step-list";
-    for (const step of plan.executable_steps || []) {
-        steps.append(stepRow(plan, step));
+    if (expanded) {
+        const list = document.createElement("div");
+        list.className = "action-step-list";
+        for (const step of steps) list.append(stepRow(plan, step));
+        card.append(list);
     }
-    body.append(steps);
 
     const actions = document.createElement("div");
-    actions.className = "item-actions";
-    if (plan.status === "draft" || plan.status === "adjusted") {
-        actions.append(
-            smallButton("确认这个计划", async () => {
-                try {
-                    await post(`/action-plans/${plan.id}/confirm`, {});
-                    showToast("已确认 —— 现在可以一步步开始了。", 4000);
-                    await loadPlans();
-                } catch (error) {
-                    showToast(error.message, 5000);
-                }
-            }),
-        );
-    }
-    if (settled) {
-        actions.append(
-            smallButton("收起", () => {
-                expandedPlans.set(plan.id, false);
-                loadPlans();
-            }),
-        );
-    }
+    actions.className = "action-plan-card-actions";
 
-    row.append(body, actions);
-    return row;
+    if (plan.status === "draft") {
+        const confirmButton = smallButton("确认计划", async () => {
+            const ask = await showDialog({
+                title: "确认这份计划？",
+                body: "确认后，这些步骤就会成为你的行动清单；你仍然可以继续调整未开始的步骤。",
+                options: [{ value: "confirm", label: "确认计划" }],
+            });
+            if (!ask || ask.value !== "confirm") return;
+            try {
+                await post(`/action-plans/${plan.id}/confirm`, {});
+                showToast("计划已确认，可以开始行动啦。", 4000);
+                await loadPlans();
+            } catch (error) {
+                showToast(error.message, 5000);
+            }
+        });
+        confirmButton.classList.add("action-plan-confirm");
+        actions.append(confirmButton);
+    }
+    const toggle = smallButton(
+        expanded ? (settled ? "收起记录" : "收起步骤") : (settled ? "查看记录" : "查看步骤"),
+        () => {
+            expandedPlans.set(plan.id, !expanded);
+            loadPlans();
+        },
+        false,
+    );
+    actions.append(toggle, planMoreMenu(plan));
+    card.append(actions);
+    return card;
 }
 
 function renderDraft(plan) {
@@ -501,11 +688,12 @@ async function saveDraft(plan, button) {
     }
 }
 
-/** 计划列表默认只显示最近 5 个 ✓ —— 想看**全部**就切一下 ✓（这就是「历史计划入口」✓）。 */
-let showAllPlans = false;
-
-/** 哪些计划被**手动展开**了 ✓（收尾的默认收起 ✓ —— 见 `planRow()` 的说明）。 */
+/** 用户主动展开过的计划状态；默认只展开当前最值得关注的一份。 */
 const expandedPlans = new Map();
+
+function isSettledPlan(plan) {
+    return ["completed", "adjusted", "cancelled"].includes(plan.status) || allStepsSettled(plan);
+}
 
 async function loadPlans() {
     const container = el("action-plan-list");
@@ -513,29 +701,58 @@ async function loadPlans() {
     container.replaceChildren();
     try {
         const plans = await get("/action-plans");
-        if (!plans.length) return;
+        const hasPending = plans.some((plan) => !isSettledPlan(plan));
+        window.dispatchEvent(new CustomEvent("action-plans:refreshed", {
+            detail: { hasPending },
+        }));
+        if (!plans.length) {
+            const empty = document.createElement("div");
+            empty.className = "empty-state";
+            empty.textContent = "还没有行动计划。告诉糯米你想做的事，它会陪你整理出第一步。";
+            container.append(empty);
+            return;
+        }
 
-        // ⚠️ **没收尾的排在前面** ✗ —— 接口是按 id 倒序的 ✓，
-        // 但一个"全部完成"的计划不该压在一个"还在跑"的计划上面 ✓。
-        const settled = new Set(["completed", "adjusted", "cancelled"]);
-        const ordered = [...plans].sort(
-            (a, b) => Number(settled.has(a.status)) - Number(settled.has(b.status)),
-        );
-        const shown = showAllPlans ? ordered : ordered.slice(0, 5);
-        for (const plan of shown) container.append(planRow(plan));
+        const open = plans.filter((plan) => !isSettledPlan(plan));
+        const history = plans.filter(isSettledPlan);
+        open.sort((a, b) => {
+            const activeA = (a.executable_steps || []).some((step) => step.status === "active");
+            const activeB = (b.executable_steps || []).some((step) => step.status === "active");
+            if (activeA !== activeB) return Number(activeB) - Number(activeA);
+            const rank = { active: 0, confirmed: 1, draft: 2 };
+            return (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || b.id - a.id;
+        });
 
-        if (ordered.length > 5) {
-            const more = document.createElement("button");
-            more.type = "button";
-            more.className = "ghost-button";
-            more.textContent = showAllPlans
-                ? "只看最近的"
-                : `查看全部（${plans.length} 个）`;
-            more.addEventListener("click", () => {
-                showAllPlans = !showAllPlans;
-                loadPlans();
-            });
-            container.append(more);
+        if (open.length) {
+            container.append(planRow(open[0], { primary: true, defaultExpanded: true }));
+        }
+
+        if (open.length > 1) {
+            const other = document.createElement("details");
+            other.className = "action-plan-other";
+            const summary = document.createElement("summary");
+            summary.textContent = `其他计划（${open.length - 1}）`;
+            const content = document.createElement("div");
+            content.className = "action-plan-other-content";
+            for (const plan of open.slice(1)) {
+                content.append(planRow(plan));
+            }
+            other.append(summary, content);
+            container.append(other);
+        }
+
+        if (history.length) {
+            const archive = document.createElement("details");
+            archive.className = "action-plan-history";
+            const summary = document.createElement("summary");
+            summary.textContent = `已完成与已结束（${history.length}）`;
+            const content = document.createElement("div");
+            content.className = "action-plan-history-content";
+            for (const plan of history) {
+                content.append(planRow(plan));
+            }
+            archive.append(summary, content);
+            container.append(archive);
         }
     } catch (error) {
         showToast(error.message, 5000);

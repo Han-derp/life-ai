@@ -23,8 +23,8 @@ applySavedTheme();
 const VIEW_TITLES = {
     today: "今天",
     weekly: "回顾",
-    chat: "聊天",
-    her: "关于TA",
+    chat: "聊聊",
+    her: "我的记忆",
     settings: "设置",
 };
 
@@ -55,9 +55,9 @@ async function loadHealth() {
     try {
         const health = await get("/health");
         const badge = el("ai-status");
-        badge.textContent = health.ai_configured ? `${health.model} 已连接` : "AI 未配置";
+        badge.textContent = health.ai_configured ? "伙伴在线" : "暂时离线";
         badge.classList.toggle("ready", health.ai_configured);
-        badge.title = `时区：${health.timezone}`;
+        badge.title = health.ai_configured ? "AI 服务运行正常" : "AI 服务暂不可用";
     } catch (error) {
         el("ai-status").textContent = "服务异常";
     }
@@ -97,8 +97,8 @@ async function boot() {
     el("today-label").textContent = todayHuman();
     bindGlobal();
     initToday();
-    initActionCenter();
     initReminders();
+    initActionCenter();
     initWeekly();
     initChat();
     initContextPanel();

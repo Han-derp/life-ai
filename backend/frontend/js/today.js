@@ -1,5 +1,6 @@
+import { initDdlPool, renderPool } from "./ddl-pool.js";
 import { renderExecutionSummary } from "./execution-summary.js";
-import { get, post, remove } from "./api.js";
+import { get, post, patch, remove } from "./api.js";
 import { deadlineGroups, timeOf } from "./plan-tree.js";
 import {
     localDisplay,
@@ -70,14 +71,14 @@ const PLAN_LISTS = {
 };
 
 const PLAN_FILTERS = {
-    schedule: ["all", "completed", "pending"],
-    deadline: ["all", "completed", "pending"],
+    schedule: ["all", "pending", "completed", "cancelled"],
+    deadline: ["all", "pending", "completed", "cancelled"],
     habit: ["all", "active", "archived"],
 };
 
 const PLAN_EMPTY = {
-    schedule: { all: "还没有日程。", completed: "还没有完成的日程。", pending: "没有未完成的日程。" },
-    deadline: { all: "还没有 DDL。", completed: "还没有完成的 DDL。", pending: "没有未完成的 DDL。" },
+    schedule: { all: "还没有日程。", completed: "还没有完成的日程。", pending: "没有未完成的日程。", cancelled: "没有已取消的日程。" },
+    deadline: { all: "还没有 DDL。", completed: "还没有完成的 DDL。", pending: "没有未完成的 DDL。", cancelled: "没有已取消的 DDL。" },
     habit: { all: "还没有习惯。", active: "没有养成中的习惯。", archived: "还没有结束的习惯。" },
 };
 
@@ -90,6 +91,22 @@ const TIME_STATUS_LABEL = {
 
 const planFilter = { schedule: "all", deadline: "all", habit: "all" };
 let planCache = { schedule: [], deadline: [], habit: [] };
+
+export function hasPendingItems() {
+    return (
+        planCache.schedule.some((item) => item.completion_status === "pending") ||
+        planCache.deadline.some((item) => item.completion_status === "pending") ||
+        planCache.habit.some((item) => item.active && item.met !== true)
+    );
+}
+
+const editingIds = { schedule: null, deadline: null, habit: null, timeline: null };
+const EDITORS = {
+    schedule: { form: "schedule-form", dialog: "schedule-dialog", title: "日程", submit: "保存日程" },
+    deadline: { form: "deadline-form", dialog: "deadline-dialog", title: "DDL", submit: "保存 DDL" },
+    habit: { form: "habit-form", dialog: "habit-dialog", title: "习惯", submit: "保存习惯" },
+    timeline: { form: "timeline-form", dialog: "timeline-dialog", title: "时间轴记录", submit: "保存记录" },
+};
 
 function badgeType(status) {
     if (status === "overdue") return "overdue";
@@ -204,14 +221,8 @@ function renderScheduleSummary() {
     const actions = document.createElement("div");
     actions.className = "plan-item-actions";
     actions.append(
-        actionButton("完成", async () => {
-            await post(`/schedule/${item.id}/complete`, {});
-            await refreshToday();
-        }),
-        actionButton("取消", async () => {
-            await post(`/schedule/${item.id}/cancel`, {});
-            await refreshToday();
-        }, true),
+        actionButton("完成", () => void changeScheduleStatus(item, "complete")),
+        actionButton("取消", () => void changeScheduleStatus(item, "cancel"), true),
     );
 
     container.append(title, meta, actions);
@@ -238,14 +249,8 @@ function renderDeadlineSummary() {
     const actions = document.createElement("div");
     actions.className = "plan-item-actions";
     actions.append(
-        actionButton("完成", async () => {
-            await post(`/deadlines/${item.id}/complete`, {});
-            await refreshToday();
-        }),
-        actionButton("取消", async () => {
-            await post(`/deadlines/${item.id}/cancel`, {});
-            await refreshToday();
-        }, true),
+        actionButton("完成", () => void changeDeadlineStatus(item, "complete")),
+        actionButton("取消", () => void changeDeadlineStatus(item, "cancel"), true),
     );
 
     container.append(title, meta, actions);
@@ -335,25 +340,72 @@ function habitControl(item) {
     control.className = "habit-control";
     if (item.tracking_type === "boolean") {
         control.appendChild(actionButton(item.current_bool ? "取消打卡" : "打卡", async () => {
-            await post(`/habits/${item.id}/log`, { value_bool: !item.current_bool });
-            await refreshToday();
+            try {
+                await post(`/habits/${item.id}/log`, { value_bool: !item.current_bool });
+                await refreshToday();
+            } catch (error) { showToast(error.message, 5000); }
         }));
         return control;
     }
+
     const input = document.createElement("input");
     input.type = item.tracking_type === "time" ? "time" : "number";
     if (item.tracking_type !== "time") input.step = "any";
-    input.placeholder = item.tracking_type === "duration" ? "分钟" : (item.unit || "数值");
-    const button = actionButton(item.aggregation_mode === "sum" ? "增加" : "记录", async () => {
-        if (!input.value) return;
+    const isSum = item.aggregation_mode === "sum" && item.tracking_type !== "time";
+    if (isSum) {
+        input.placeholder = `本次增加${item.unit || (item.tracking_type === "duration" ? "分钟" : "数值")}`;
+    } else if (item.tracking_type === "duration") {
+        input.placeholder = "分钟";
+    } else {
+        input.placeholder = item.unit || "数值";
+    }
+    // A sum habit asks for this entry's increment, never the already accumulated total.
+    if (isSum) input.value = "";
+    else if (item.tracking_type === "time") input.value = item.current_text || "";
+    else input.value = item.current_number == null ? "" : String(item.current_number);
+
+    const save = async () => {
+        if (!input.value || (item.tracking_type !== "time" && !Number.isFinite(Number(input.value)))) {
+            showToast("请输入有效记录。", 3500);
+            return;
+        }
         const payload = item.tracking_type === "time"
             ? { value_text: input.value }
             : { value_number: Number(input.value) };
-        await post(`/habits/${item.id}/log`, payload);
-        input.value = "";
-        await refreshToday();
-    });
-    control.append(input, button);
+        try {
+            await post(`/habits/${item.id}/log`, payload);
+            await refreshToday();
+        } catch (error) { showToast(error.message, 5000); }
+    };
+
+    const hasExisting =
+        (item.current_number !== null && item.current_number !== undefined) || Boolean(item.current_text);
+    const correct = async () => {
+        const current = item.tracking_type === "time" ? item.current_text : item.current_number;
+        const answer = await showDialog({
+            title: "更正今日记录",
+            body: "输入更正后的完整记录。保存后会替换今天已有的记录，不会再次累加。",
+            input: { value: current == null ? "" : String(current) },
+            options: [{ value: "save", label: "保存更正" }],
+        });
+        if (!answer || answer.value !== "save") return;
+        const value = answer.text.trim();
+        if (!value || (item.tracking_type !== "time" && !Number.isFinite(Number(value)))) {
+            showToast("请输入有效的更正值。", 3500);
+            return;
+        }
+        const payload = item.tracking_type === "time"
+            ? { value_text: value, replace_existing: true }
+            : { value_number: Number(value), replace_existing: true };
+        try {
+            await post(`/habits/${item.id}/log`, payload);
+            await refreshToday();
+        } catch (error) { showToast(error.message, 5000); }
+    };
+
+    control.appendChild(input);
+    control.appendChild(actionButton(isSum ? "增加" : "记录", () => void save()));
+    if (hasExisting) control.appendChild(actionButton("更正今日记录", () => void correct(), true));
     return control;
 }
 
@@ -421,24 +473,20 @@ function habitListItems(filter) {
 
 function scheduleRow(item) {
     const pending = item.completion_status === "pending";
-    const actions = [];
+    const actions = [actionButton("编辑", () => openEditor("schedule", item), true)];
     if (pending) {
         actions.push(
-            actionButton("完成", async () => {
-                await post(`/schedule/${item.id}/complete`, {});
-                await refreshToday();
-            }),
-            actionButton("取消", async () => {
-                await post(`/schedule/${item.id}/cancel`, {});
-                await refreshToday();
-            }, true),
+            actionButton("完成", () => void changeScheduleStatus(item, "complete")),
+            actionButton("取消", () => void changeScheduleStatus(item, "cancel"), true),
         );
+    } else {
+        actions.push(actionButton("重新打开", () => void reopenRecord("schedule", item.id)));
     }
     return itemRow({
         done: !pending,
         title: item.title,
         badges: [[statusLabel(item.time_status), badgeType(item.time_status)]],
-        meta: `${planWhen(item.start_at_local, item.end_at_local)}${item.note ? ` · ${item.note}` : ""}`,
+        meta: `${planWhen(item.start_at_local, item.end_at_local)}${item.note ? ` · ${item.note}` : ""}${item.description ? ` · ${item.description}` : ""}`,
         actions,
     });
 }
@@ -463,24 +511,17 @@ function disclosureButton(expanded, label, onToggle) {
 // 里程碑自己走同一条路 ✓（`children` 空、`total` 0 → 没有三角、没有徽标 ✓）。
 function deadlineRow(item, children = [], total = 0) {
     const pending = item.completion_status === "pending";
-    const actions = [];
-    // 「拆解」只对**顶层且未完成**的 DDL 有意义 ✓（里程碑不用再拆 ✓）
+    const actions = [actionButton("编辑", () => openEditor("deadline", item), true)];
+    // 「拆解」只对顶层且未完成的 DDL 有意义。
     if (pending && !item.parent_id) actions.push(actionButton("拆解", () => suggestBreakdown(item)));
-    // ⚠️ 「删除」是**真的从库里删掉** ✓ —— 和「取消」不是一回事 ✗
     actions.push(actionButton("删除", () => deleteDeadline(item), true));
-    // ⚠️ 只有 pending 能改状态 ✓（服务端会拒绝 ✓）——
-    // 列表里现在**混着已完成 / 已取消的**，所以这个判断必须有 ✗。
     if (pending) {
         actions.push(
-            actionButton("完成", async () => {
-                await post(`/deadlines/${item.id}/complete`, {});
-                await refreshToday();
-            }),
-            actionButton("取消", async () => {
-                await post(`/deadlines/${item.id}/cancel`, {});
-                await refreshToday();
-            }, true),
+            actionButton("完成", () => void changeDeadlineStatus(item, "complete")),
+            actionButton("取消", () => void changeDeadlineStatus(item, "cancel"), true),
         );
+    } else {
+        actions.push(actionButton("重新打开", () => void reopenRecord("deadline", item.id)));
     }
     const badges = [[statusLabel(item.time_status), badgeType(item.time_status)]];
     if (item.parent_id) badges.push(["里程碑", ""]);
@@ -527,7 +568,7 @@ function deadlineRow(item, children = [], total = 0) {
 }
 
 function habitRow(item) {
-    const actions = [];
+    const actions = [actionButton("编辑", () => openEditor("habit", item), true)];
     if (item.active) {
         actions.push(actionButton("归档", async () => {
             const answer = await showDialog({
@@ -651,6 +692,11 @@ async function loadPlanData() {
 
 async function refreshPlan() {
     await loadPlanData();
+    renderDeadlineConsumers();
+}
+
+function renderDeadlineConsumers() {
+    renderPool(planCache.deadline);
     renderPlanSummaries();
     renderOpenPlanLists();
 }
@@ -815,8 +861,17 @@ async function renderTimeline() {
         title.textContent = item.title;
         const meta = document.createElement("div");
         meta.className = "item-meta";
-        meta.textContent = item.source_type === "pomodoro" ? "番茄自动记录" : "手动记录";
+        meta.textContent = item.source_type === "pomodoro" ? "番茄自动记录" : `手动记录${item.note ? ` · ${item.note}` : ""}`;
         body.append(title, meta);
+        if (item.source_type === "manual") {
+            const actions = document.createElement("div");
+            actions.className = "item-actions";
+            actions.append(
+                actionButton("编辑", () => openEditor("timeline", item), true),
+                actionButton("删除", () => void deleteTimeline(item), true),
+            );
+            body.appendChild(actions);
+        }
         row.append(time, mark, body);
         container.appendChild(row);
     }
@@ -830,16 +885,16 @@ function renderSnapshot(context) {
     el("metric-pomodoro-minutes").textContent = `${context.pomodoro.minutes} min`;
     el("metric-habits").textContent = `${met}/${context.habits.length}`;
 
-    const overdue = context.deadlines.filter((x) => x.time_status === "overdue");
-    if (overdue.length) {
-        el("snapshot-title").textContent = `有 ${overdue.length} 个 DDL 已经过期。`;
-        el("snapshot-text").textContent = `先别排满今天，优先处理「${overdue[0].title}」这种真实约束。`;
+    const overdue = context.deadlines.some((item) => item.time_status === "overdue");
+    if (overdue) {
+        el("snapshot-title").textContent = "有些事情值得重新安排。";
+        el("snapshot-text").textContent = "不用一下子全部解决，先挑一件最合适的开始。";
     } else if (context.deadlines.length) {
-        el("snapshot-title").textContent = "今天不用安排得太死。";
-        el("snapshot-text").textContent = `最近的约束是「${context.deadlines[0].title}」，截止 ${localDisplay(context.deadlines[0].due_at_local)}。`;
+        el("snapshot-title").textContent = "今天也可以按自己的节奏来。";
+        el("snapshot-text").textContent = "给重要的事情留一点时间，也给自己留一点余地。";
     } else {
-        el("snapshot-title").textContent = "今天暂时没有逼近的 DDL。";
-        el("snapshot-text").textContent = "留一点余地，也留一点真实记录。";
+        el("snapshot-title").textContent = "今天暂时没有临近的截止事项。";
+        el("snapshot-text").textContent = "可以按自己的节奏安排，也可以好好享受一点自由时间。";
     }
 }
 
@@ -921,52 +976,190 @@ export async function refreshToday() {
     }
 }
 
+function setField(form, name, value) {
+    const field = form.elements.namedItem(name);
+    if (field) field.value = value == null ? "" : String(value);
+}
+
+function localInputValue(value) {
+    return value ? String(value).slice(0, 16) : "";
+}
+
+function syncHabitFields() {
+    const type = el("habit-type")?.value || "boolean";
+    el("habit-number-fields").hidden = !["numeric", "duration"].includes(type);
+    el("habit-time-fields").hidden = type !== "time";
+    el("habit-operator-fields").hidden = type === "boolean";
+}
+
+function setEditorMode(kind, editing) {
+    const config = EDITORS[kind];
+    const dialog = el(config.dialog);
+    const heading = dialog?.querySelector(".dialog-title h3");
+    const submit = dialog?.querySelector('button[type="submit"]');
+    if (heading) heading.textContent = editing ? `编辑${config.title}` : `新增${config.title}`;
+    if (submit) submit.textContent = editing ? config.submit : (kind === "timeline" ? "记到时间轴" : kind === "habit" ? "创建习惯" : kind === "deadline" ? "保存 DDL" : "保存日程");
+}
+
+function resetEditor(kind) {
+    const config = EDITORS[kind];
+    if (!config) return;
+    editingIds[kind] = null;
+    el(config.form)?.reset();
+    setEditorMode(kind, false);
+    if (kind === "habit") syncHabitFields();
+}
+
+function openEditor(kind, item = null) {
+    const config = EDITORS[kind];
+    const form = el(config.form);
+    const dialog = el(config.dialog);
+    if (!form || !dialog) return;
+    editingIds[kind] = item?.id ?? null;
+    form.reset();
+    setEditorMode(kind, Boolean(item));
+
+    if (item) {
+        setField(form, "title", item.title);
+        setField(form, "name", item.name);
+        setField(form, "description", item.description);
+        setField(form, "note", item.note);
+        if (kind === "schedule") {
+            setField(form, "start", localInputValue(item.start_at_local));
+            setField(form, "end", localInputValue(item.end_at_local));
+        } else if (kind === "deadline") {
+            setField(form, "due", localInputValue(item.due_at_local));
+            setField(form, "priority", item.priority ?? 0);
+        } else if (kind === "habit") {
+            setField(form, "tracking_type", item.tracking_type);
+            setField(form, "unit", item.unit);
+            setField(form, "target_value", item.target_value);
+            setField(form, "target_text", item.target_text);
+            setField(form, "aggregation_mode", item.aggregation_mode || "sum");
+            setField(form, "target_operator", item.target_operator || (item.tracking_type === "time" ? "<=" : ">="));
+            const anchor = item.time_anchor_minute;
+            if (anchor != null) setField(form, "time_anchor", `${String(Math.floor(anchor / 60)).padStart(2, "0")}:${String(anchor % 60).padStart(2, "0")}`);
+            syncHabitFields();
+        } else if (kind === "timeline") {
+            setField(form, "start", localInputValue(item.start_at_local));
+            setField(form, "end", localInputValue(item.end_at_local));
+        }
+    } else {
+        const now = toDatetimeLocalValue();
+        form.querySelectorAll('input[type="datetime-local"]').forEach((input) => {
+            if (!input.value) input.value = now;
+        });
+        if (kind === "habit") syncHabitFields();
+    }
+    if (!dialog.open) dialog.showModal();
+}
+
+async function changeScheduleStatus(item, action) {
+    if (action === "cancel") {
+        const answer = await showDialog({
+            title: "取消这条日程？",
+            body: `「${item.title}」会标记为已取消，但内容和记录都会保留。之后可以随时重新打开。`,
+            options: [{ value: "cancel", label: "确认取消" }],
+        });
+        if (!answer || answer.value !== "cancel") return;
+    }
+    try {
+        await post(`/schedule/${item.id}/${action}`, {});
+        showToast(action === "complete" ? "日程已完成，可随时重新打开。" : "日程已取消，可随时重新打开。", 4000);
+        await refreshToday();
+    } catch (error) { showToast(error.message, 5000); }
+}
+
+async function changeDeadlineStatus(item, action) {
+    if (action === "cancel") {
+        const answer = await showDialog({
+            title: "取消这条 DDL？",
+            body: `「${item.title}」会标记为已取消，但任务和里程碑记录都会保留。之后可以随时重新打开。`,
+            options: [{ value: "cancel", label: "确认取消" }],
+        });
+        if (!answer || answer.value !== "cancel") return;
+    }
+    try {
+        await post(`/deadlines/${item.id}/${action}`, {});
+        showToast(action === "complete" ? "DDL 已完成，可随时重新打开。" : "DDL 已取消，可随时重新打开。", 4000);
+        await refreshToday();
+    } catch (error) { showToast(error.message, 5000); }
+}
+
+async function reopenRecord(kind, id) {
+    try {
+        await post(`/${kind === "deadline" ? "deadlines" : "schedule"}/${id}/reopen`, {});
+        showToast("已重新打开，可以继续调整。", 3500);
+        await refreshToday();
+    } catch (error) { showToast(error.message, 5000); }
+}
+
+async function deleteTimeline(item) {
+    const answer = await showDialog({
+        title: "删除这条手记？",
+        body: `「${item.title}」是你手动记录的时间轴内容。删除后无法恢复；番茄自动记录不会受影响。`,
+        options: [{ value: "delete", label: "确认删除", danger: true }],
+    });
+    if (!answer || answer.value !== "delete") return;
+    try {
+        await remove(`/timeline/${item.id}`);
+        showToast("这条手动记录已删除。", 3500);
+        await refreshToday();
+    } catch (error) { showToast(error.message, 5000); }
+}
+
 function bindForms() {
     el("schedule-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
+        const payload = {
+            title: data.get("title"),
+            description: data.get("description") || null,
+            start_at_local: data.get("start"),
+            end_at_local: data.get("end") || null,
+            note: data.get("note") || null,
+        };
         try {
-            await post("/schedule", {
-                title: data.get("title"),
-                description: null,
-                start_at_local: data.get("start"),
-                end_at_local: data.get("end") || null,
-                note: data.get("note") || null,
-            });
+            const wasEditing = Boolean(editingIds.schedule);
+            if (wasEditing) await patch(`/schedule/${editingIds.schedule}`, payload);
+            else await post("/schedule", payload);
             form.closest("dialog").close();
-            form.reset();
-            showToast("日程已保存");
+            resetEditor("schedule");
+            showToast(wasEditing ? "日程已更新" : "日程已保存");
             await refreshToday();
-        } catch (error) { showToast(error.message, 3800); }
+        } catch (error) { showToast(error.message, 5000); }
     });
 
     el("deadline-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
+        const payload = {
+            title: data.get("title"),
+            description: data.get("description") || null,
+            due_at_local: data.get("due"),
+            priority: Number(data.get("priority") || 0),
+        };
         try {
-            await post("/deadlines", {
-                title: data.get("title"),
-                description: null,
-                due_at_local: data.get("due"),
-                parent_id: null,
-                priority: Number(data.get("priority") || 0),
-            });
+            const wasEditing = Boolean(editingIds.deadline);
+            if (wasEditing) await patch(`/deadlines/${editingIds.deadline}`, payload);
+            else await post("/deadlines", { ...payload, parent_id: null });
             form.closest("dialog").close();
-            form.reset();
-            showToast("DDL 已保存");
+            resetEditor("deadline");
+            showToast(wasEditing ? "DDL 已更新" : "DDL 已保存");
             await refreshToday();
-        } catch (error) { showToast(error.message, 3800); }
+        } catch (error) { showToast(error.message, 5000); }
     });
 
     const habitType = el("habit-type");
-    const syncHabitFields = () => {
+    habitType.addEventListener("change", () => {
+        syncHabitFields();
         const type = habitType.value;
-        el("habit-number-fields").hidden = !["numeric", "duration"].includes(type);
-        el("habit-time-fields").hidden = type !== "time";
-    };
-    habitType.addEventListener("change", syncHabitFields);
+        if (type === "time") el("habit-form").elements.namedItem("target_operator").value = "<=";
+        else if (type !== "boolean") el("habit-form").elements.namedItem("target_operator").value = ">=";
+        if (["numeric", "duration"].includes(type)) el("habit-form").elements.namedItem("aggregation_mode").value = "sum";
+    });
     syncHabitFields();
 
     el("habit-form").addEventListener("submit", async (event) => {
@@ -977,39 +1170,43 @@ function bindForms() {
         const payload = {
             name: data.get("name"),
             tracking_type: type,
-            aggregation_mode: ["numeric", "duration"].includes(type) ? "sum" : "latest",
-            unit: type === "duration" ? "min" : (data.get("unit") || null),
+            unit: type === "duration" ? (data.get("unit") || "min") : (data.get("unit") || null),
             target_value: ["numeric", "duration"].includes(type) && data.get("target_value") ? Number(data.get("target_value")) : null,
             target_text: type === "time" ? data.get("target_text") : null,
-            target_operator: type === "time" ? "<=" : (type === "boolean" ? null : ">="),
+            aggregation_mode: ["numeric", "duration"].includes(type) ? (data.get("aggregation_mode") || "sum") : "latest",
+            target_operator: type === "boolean" ? null : (data.get("target_operator") || (type === "time" ? "<=" : ">=")),
             time_anchor: type === "time" ? data.get("time_anchor") : null,
         };
         try {
-            await post("/habits", payload);
+            const wasEditing = Boolean(editingIds.habit);
+            if (wasEditing) await patch(`/habits/${editingIds.habit}`, payload);
+            else await post("/habits", payload);
             form.closest("dialog").close();
-            form.reset();
-            syncHabitFields();
-            showToast("习惯已创建");
+            resetEditor("habit");
+            showToast(wasEditing ? "习惯设置已更新" : "习惯已创建");
             await refreshToday();
-        } catch (error) { showToast(error.message, 3800); }
+        } catch (error) { showToast(error.message, 5000); }
     });
 
     el("timeline-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
         const data = new FormData(form);
+        const payload = {
+            title: data.get("title"),
+            start_at_local: data.get("start"),
+            end_at_local: data.get("end") || null,
+            note: data.get("note") || null,
+        };
         try {
-            await post("/timeline", {
-                title: data.get("title"),
-                start_at_local: data.get("start"),
-                end_at_local: data.get("end") || null,
-                note: null,
-            });
+            const wasEditing = Boolean(editingIds.timeline);
+            if (wasEditing) await patch(`/timeline/${editingIds.timeline}`, payload);
+            else await post("/timeline", payload);
             form.closest("dialog").close();
-            form.reset();
-            showToast("已记入实际时间轴");
+            resetEditor("timeline");
+            showToast(wasEditing ? "时间轴记录已更新" : "已记入实际时间轴");
             await refreshToday();
-        } catch (error) { showToast(error.message, 3800); }
+        } catch (error) { showToast(error.message, 5000); }
     });
 }
 
@@ -1058,12 +1255,18 @@ function bindPomodoro() {
 
     el("cancel-pomodoro").addEventListener("click", async () => {
         if (!runningPomodoro) return;
+        const answer = await showDialog({
+            title: "取消当前番茄？",
+            body: "取消后，已专注的时间仍会保留在时间轴和实际耗时中；本次番茄会标记为取消，不会标记为完成。这个操作不能恢复。",
+            options: [{ value: "cancel", label: "确认取消", danger: true }],
+        });
+        if (!answer || answer.value !== "cancel") return;
         try {
             await post(`/pomodoro/${runningPomodoro.id}/cancel`, {});
             // 取消同理：不通知的话卡片会继续显示「在陪你专注」最长 60 秒
             // （06 §7 第 1 条）。取消**不**派发 pet:done —— 那仍然只在 finish 后发。
             document.dispatchEvent(new CustomEvent("pet:facts-changed"));
-            showToast("番茄已取消");
+            showToast("番茄已取消，已专注时间已保留。");
             await refreshToday();
         } catch (error) { showToast(error.message, 3800); }
     });
@@ -1148,18 +1351,24 @@ function bindReview() {
 function bindDialogs() {
     document.querySelectorAll("[data-open-dialog]").forEach((button) => {
         button.addEventListener("click", () => {
-            const dialog = el(button.dataset.openDialog);
+            const dialogId = button.dataset.openDialog;
+            const kind = Object.keys(EDITORS).find((key) => EDITORS[key].dialog === dialogId);
+            if (kind) openEditor(kind, null);
+            else el(dialogId)?.showModal();
+            const dialog = el(dialogId);
             const now = toDatetimeLocalValue();
-            dialog.querySelectorAll('input[type="datetime-local"]').forEach((input) => {
+            dialog?.querySelectorAll('input[type="datetime-local"]').forEach((input) => {
                 if (!input.value) input.value = now;
             });
-            dialog.showModal();
             el("fab-menu").hidden = true;
         });
     });
     document.querySelectorAll(".dialog-close").forEach((button) => {
         button.addEventListener("click", () => button.closest("dialog").close());
     });
+    for (const [kind, config] of Object.entries(EDITORS)) {
+        el(config.dialog)?.addEventListener("close", () => resetEditor(kind));
+    }
     document.querySelectorAll("dialog").forEach((dialog) => {
         dialog.addEventListener("click", (event) => {
             if (event.target === dialog) dialog.close();
@@ -1168,6 +1377,15 @@ function bindDialogs() {
 }
 
 export function initToday() {
+    initDdlPool({
+        refreshToday,
+        openDeadlineList: () => openPlanList("deadline"),
+        editDeadline: (item) => openEditor("deadline", item),
+        acceptDeadline: (updated) => {
+            planCache.deadline = planCache.deadline.map(item => item.id === updated.id ? updated : item);
+            renderDeadlineConsumers();
+        },
+    });
     bindForms();
     bindPomodoro();
     bindReview();

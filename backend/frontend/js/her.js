@@ -1,7 +1,21 @@
 import { get, patch, post, put, remove } from "./api.js";
-import { showToast } from "./utils.js";
+import { showDialog, showToast } from "./utils.js";
 
 const el = (id) => document.getElementById(id);
+let companionName = "行动搭档";
+
+async function loadCompanionName() {
+    try {
+        const profile = await get("/pet/profile");
+        const name = typeof profile?.display_name === "string" ? profile.display_name.trim() : "";
+        if (name) companionName = name;
+    } catch (error) {
+        // The memory view remains usable if the pet profile is temporarily unavailable.
+    }
+    document.querySelectorAll("[data-companion-name]").forEach((node) => {
+        node.textContent = companionName;
+    });
+}
 
 const ATTITUDE_LABELS = {
     none: "还没表态",
@@ -68,6 +82,12 @@ function tagChip(tag, { removable = false } = {}) {
         drop.textContent = "×";
         drop.title = "删掉这个标签。它只取消分类，事实还在。";
         drop.addEventListener("click", async () => {
+            const answer = await showDialog({
+                title: "移除这个标签？",
+                body: `「${tag.name}」只会从事实分类中移除，${tag.observation_count ?? 0} 条事实会保留。此操作不能直接撤销。`,
+                options: [{ value: "remove", label: "移除标签" }],
+            });
+            if (!answer || answer.value !== "remove") return;
             try {
                 await remove(`/memory/tags/${tag.id}`);
                 showToast("标签已删除。事实还在，只是不再分类。", 4000);
@@ -335,8 +355,8 @@ async function loadObservations() {
             const empty = document.createElement("div");
             empty.className = "empty-state";
             empty.textContent =
-                "他还没记住什么。在聊天里说一件具体的事（例如「今天背了两小时单词」），" +
-                "几分钟后它会自己出现在这里 —— 也可以在「设置 → 记忆抽取」里立刻抽一次。";
+                `${companionName}还没有记住具体的事。你可以在聊天里分享一件经历（例如「今天背了两小时单词」），` +
+                "几分钟后它会自己出现在这里 —— 也可以在设置里整理记忆。";
             container.append(empty);
             return;
         }
@@ -368,7 +388,7 @@ function evidenceRow(observation) {
     fix.type = "button";
     fix.className = "mini-button secondary";
     fix.textContent = "这条记错了";
-    fix.title = "删掉这条事实。他仍然保留判断，只是少了一条依据。";
+    fix.title = "删除这条事实。已有的理解会保留，只是少一条依据。";
     fix.addEventListener("click", () => dropEvidence(observation.id));
 
     row.append(body, fix);
@@ -406,7 +426,7 @@ function lineageCard(lineage) {
         const hint = document.createElement("p");
         hint.className = "her-hint";
         hint.textContent =
-            "反例已经攒够 3 次——他该重新想一遍了（等下一次归纳时他会改写这条判断）。";
+            `反例已经攒够 3 次，${companionName}会在下一次归纳时重新考虑这条理解。`;
         card.append(hint);
     }
 
@@ -433,7 +453,7 @@ function lineageCard(lineage) {
         const details = document.createElement("details");
         details.className = "her-history";
         const summary = document.createElement("summary");
-        summary.textContent = `他改过 ${past.length} 次看法`;
+        summary.textContent = `${companionName}调整过 ${past.length} 次理解`;
         details.append(summary);
         for (const entry of past.slice().reverse()) {
             const line = document.createElement("div");
@@ -459,7 +479,7 @@ function lineageCard(lineage) {
     dispute.className = "mini-button secondary";
     dispute.textContent = current.attitude === "disputed" ? "已标异议" : "异议";
     dispute.disabled = current.attitude === "disputed";
-    dispute.title = "他不会因此删掉这条判断，但以后引用时会带上「你不同意」。";
+    dispute.title = "这不会删除已有理解，但之后会标记你对此有不同意见。";
     dispute.addEventListener("click", () => setAttitude(current.id, "disputed"));
 
     actions.append(agree, dispute);
@@ -478,7 +498,7 @@ async function loadImpressions() {
             const empty = document.createElement("div");
             empty.className = "empty-state";
             empty.textContent =
-                "他还没有对你形成判断。等他攒够观察，这里会出现他的看法，以及每条看法的依据。";
+                `${companionName}还在慢慢了解你。积累足够的交流后，这里会出现它形成的理解和相关依据。`;
             container.append(empty);
             return;
         }
@@ -581,6 +601,8 @@ function bindHerNav() {
 }
 
 export async function loadHer() {
+    await loadCompanionName();
+
     // ⚠️ 标签必须**先**拿到（await 而不是并发）：
     // 事实那一栏的「+ 标签」下拉靠 allTags 渲染，并发会因为竞态而渲染出空下拉。
     await loadTags();
@@ -605,9 +627,15 @@ async function setAttitude(impressionId, attitude) {
 }
 
 async function dropEvidence(observationId) {
+    const answer = await showDialog({
+        title: "删除这条事实？",
+        body: "这条用户事实将从记忆中删除，之后无法恢复。若它是某条印象的唯一依据，系统可能会拒绝删除以保护引用完整性。",
+        options: [{ value: "delete", label: "确认删除", danger: true }],
+    });
+    if (!answer || answer.value !== "delete") return;
     try {
         await remove(`/memory/observations/${observationId}`);
-        showToast("已删掉那条事实。他的判断还在，只是少了一条依据。", 4000);
+        showToast("已删除这条事实，相关理解会保留。", 4000);
         await loadHer();
     } catch (error) {
         showToast(error.message, 6000);
@@ -618,7 +646,7 @@ async function dropEvidence(observationId) {
 
 const RULE_SOURCE_LABELS = {
     manual: "你手改的",
-    chat: "他从聊天理解的",
+    chat: "聊天中提到的",
 };
 
 function ruleRow(rule) {
@@ -735,6 +763,12 @@ async function patchRule(ruleId, payload) {
 }
 
 async function deleteRule(ruleId) {
+    const answer = await showDialog({
+        title: "删除这条规则？",
+        body: "删除后，助手将不再遵循这条规则。此操作不能直接撤销。",
+        options: [{ value: "delete", label: "确认删除", danger: true }],
+    });
+    if (!answer || answer.value !== "delete") return;
     try {
         await remove(`/rules/${ruleId}`);
         await loadRules();
@@ -767,7 +801,7 @@ function bindRules() {
             el("rule-content").value = "";
             el("rule-expires").value = "";
             el("rule-source").value = "";
-            showToast("规则已保存。界面手改的优先于他从聊天理解的。", 4000);
+            showToast("规则已保存。你手动设置的规则会优先生效。", 4000);
             await loadRules();
         } catch (error) {
             showToast(error.message, 5000);
@@ -798,7 +832,7 @@ function promiseRow(commitment) {
 
     const meta = document.createElement("div");
     meta.className = "item-meta";
-    const bits = [commitment.created_via === "chat" ? "他从聊天答应的" : "你手记的"];
+    const bits = [commitment.created_via === "chat" ? "聊天中的约定" : "你手动记录的"];
     if (commitment.window_text) bits.push(commitment.window_text);
     bits.push(commitment.is_permanent ? "永久" : `到 ${commitment.expires_at_local} 为止`);
     if (commitment.status === "changed") bits.push("已改口");
@@ -822,7 +856,7 @@ function promiseRow(commitment) {
     revise.type = "button";
     revise.className = "mini-button";
     revise.textContent = "改口";
-    revise.title = "生成新版本；旧版本会保留下来，这样「他改过口」本身也留得住。";
+    revise.title = "生成新版本；旧版本会保留，方便回看约定的变化。";
     revise.addEventListener("click", () => {
         const editor = document.createElement("div");
         editor.className = "rule-editor";
@@ -872,7 +906,7 @@ async function loadCommitments() {
             const empty = document.createElement("div");
             empty.className = "empty-state";
             empty.textContent =
-                "他还没答应过什么。他答应你的时候，这里会记下来——包括他的回应和你当时的原话。";
+                `你们还没有记录约定。以后和${companionName}约好一件事时，这里会留下相关内容。`;
             container.append(empty);
             return;
         }

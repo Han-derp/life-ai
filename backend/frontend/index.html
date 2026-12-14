@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#f7f5ff">
     <title>Life AI</title>
     <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/js/ddl-pool.css">
 </head>
 <body>
 <div class="app-shell">
@@ -24,8 +25,8 @@
     <nav class="tabbar" aria-label="主导航">
         <button class="tab active" data-view="today">今天</button>
         <button class="tab" data-view="weekly">回顾</button>
-        <button class="tab" data-view="chat" id="chat-tab">聊天</button>
-        <button class="tab" data-view="her">关于TA</button>
+        <button class="tab" data-view="chat" id="chat-tab">聊聊</button>
+        <button class="tab" data-view="her">我的记忆</button>
         <button class="tab" data-view="settings">设置</button>
     </nav>
 
@@ -44,7 +45,7 @@
                          src 空着不写占位图 —— 写了就会先发一次请求再被替换。 -->
                     <img class="pet-photo" src="" alt="你家的它" width="48" height="48"
                          decoding="async" hidden>
-                    <div class="pet-name">糯米</div>
+                    <div class="pet-name">行动搭档</div>
                     <div class="pet-state" data-state="idle">待机中</div>
                     <!-- 状态气泡（07 §3 v1.5）：**只在用照片当形象时出现** ——
                          照片不会换姿势，四态就靠这句话说清（待机 / 专注还剩几分钟 /
@@ -59,11 +60,11 @@
             <section id="reminder-strip" class="reminder-strip" aria-label="提醒" hidden></section>
 
             <section class="action-center-card" aria-label="行动中心">
-                <div class="eyebrow">ACTION CENTER</div>
-                <h2>你现在想处理什么？</h2>
-                <p class="muted">告诉我目标、困难或当前状态，我会结合今天的安排给你一个可以执行的下一步。</p>
+                <div class="eyebrow">一起行动</div>
+                <h2>今天想做点什么？</h2>
+                <p class="muted">告诉行动搭档你的目标或烦恼，它会陪你理清思路，整理出可以开始的小步骤。</p>
                 <form id="action-plan-form" class="action-plan-form">
-                    <textarea id="action-plan-input" rows="2" maxlength="4000" placeholder="例如：我下周要考试，但还没开始，今天也很累"></textarea>
+                    <textarea id="action-plan-input" rows="2" maxlength="4000" placeholder="例如：下周要考试了，我还没开始复习，有点不知道从哪里下手……"></textarea>
                     <button class="primary-button" type="submit">帮我安排</button>
                 </form>
                 <div class="action-quick-row">
@@ -72,7 +73,7 @@
                     <button type="button" class="ghost-button action-quick" data-prompt="根据最近的执行情况帮我复盘">帮我复盘</button>
                 </div>
                 <div id="action-plan-draft" class="action-plan-draft" hidden></div>
-                <div id="action-plan-list" class="stack-list"></div>
+                <div id="action-plan-list" class="action-plan-list"></div>
             </section>
             <section class="hero-card">
                 <div>
@@ -130,6 +131,72 @@
                         <footer class="plan-card-foot">查看全部 <span aria-hidden="true">→</span></footer>
                     </article>
                 </section>
+
+            <section class="panel pool-panel" aria-label="四象限泳池">
+                <div class="pool-head">
+                    <div class="pool-head-copy">
+                        <div class="eyebrow">优先级</div>
+                        <h2>四象限泳池</h2>
+                        <p class="muted">
+                            越靠左越紧急，越靠上优先级越高。点一条小鱼，就能查看和调整它。
+                        </p>
+                    </div>
+                    <div class="pool-head-actions">
+                        <button id="pool-checkin-open" type="button" class="ghost-button">调整优先级</button>
+                        <button type="button" class="ghost-button" data-open-dialog="deadline-dialog">+ DDL</button>
+                    </div>
+                </div>
+
+                <div class="pool-frame">
+                    <div class="pool-side-axis" aria-hidden="true">
+                        <span>高优先级</span>
+                        <span>低优先级</span>
+                    </div>
+                    <div class="pool-main">
+                        <div class="pool-water" id="pool-water">
+                            <span class="pool-cross pool-cross-h" aria-hidden="true"></span>
+                            <span class="pool-cross pool-cross-v" aria-hidden="true"></span>
+                            <div class="pool-quadrants" aria-hidden="true">
+                                <div class="pool-quad q1"><b>高优先级 · 紧急</b><i>立刻做</i></div>
+                                <div class="pool-quad q2"><b>高优先级 · 不紧急</b><i>安排时间</i></div>
+                                <div class="pool-quad q3"><b>低优先级 · 紧急</b><i>快速处理</i></div>
+                                <div class="pool-quad q4"><b>低优先级 · 不紧急</b><i>有空再说</i></div>
+                            </div>
+                            <div id="pool-empty" class="pool-empty" hidden>
+                                <span class="pool-empty-fish" aria-hidden="true">🐟</span>
+                                <strong>池子还是空的。</strong>
+                                <span>加一条 DDL，它就会游进来。</span>
+                            </div>
+                            <div id="pool-fish-layer" class="pool-fish-layer"></div>
+                        </div>
+                        <div class="pool-bottom-axis" aria-hidden="true">
+                            <span>紧急</span>
+                            <span>不紧急</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 鱼桶：完成的鱼会从池子里游一圈，再跳进这里。 -->
+                <div class="pool-bucket-row" id="pool-bucket-row">
+                    <div class="pool-bucket empty" id="pool-bucket" role="img" aria-label="鱼桶，本设备今天记录 0 条完成动画">
+                        <span class="pool-bucket-handle" aria-hidden="true"></span>
+                        <span id="pool-bucket-glass" class="pool-bucket-glass" aria-hidden="true">
+                            <span class="pool-bucket-water"></span>
+                            <span id="pool-bucket-fish" class="pool-bucket-fish"></span>
+                            <span id="pool-bucket-splash" class="pool-bucket-splash"></span>
+                            <span class="pool-bucket-pebbles"></span>
+                        </span>
+                        <span class="pool-bucket-tag">鱼桶 <b id="pool-bucket-count">0</b></span>
+                    </div>
+                    <div class="pool-bucket-copy">
+                        <strong>完成的鱼，会游进这里</strong>
+                        <p id="pool-bucket-hint">鱼桶还空着；完成一条 DDL，鱼就会游一圈再跳进来。</p>
+                    </div>
+                </div>
+
+                <div id="pool-foot" aria-live="polite" class="pool-foot muted">正在打捞今天的待办…</div>
+                <div id="pool-detail" class="pool-detail" hidden></div>
+            </section>
 
                 <div class="section-heading">实际发生
                     <small>真的做过的事：番茄会在这里自动落一条，时间轴也可以手记。</small>
@@ -239,11 +306,16 @@
             <div class="chat-main">
                 <div class="chat-header-card">
                     <div>
-                        <div class="eyebrow">PERSONA</div>
-                        <h2 id="chat-persona-title">他</h2>
-                        <p class="muted">他会读取今天的结构化生活数据，但不会替你修改它。右边能看到他是谁、这次会读到什么。</p>
+                        <div class="eyebrow">陪伴与交流</div>
+                        <h2 id="chat-persona-title">和你的伙伴聊聊</h2>
+                        <p class="muted">可以说说心情、理清遇到的难题，或一起想想接下来怎么做。</p>
                     </div>
-                    <button id="quick-today-question" class="ghost-button">我今天怎么样？</button>
+                    <button id="quick-today-question" class="ghost-button">聊聊今天</button>
+                </div>
+                <div id="chat-starters" class="chat-starters" aria-label="可以这样开始">
+                    <button type="button" data-chat-prompt="我今天有点累，想说说话。">我今天有点累</button>
+                    <button type="button" data-chat-prompt="有件事让我很纠结，帮我理一理。">帮我理清一件事</button>
+                    <button type="button" data-chat-prompt="陪我回顾一下最近的状态。">聊聊最近的状态</button>
                 </div>
                 <div id="chat-messages" class="chat-messages"></div>
                 <form id="chat-form" class="chat-composer">
@@ -256,20 +328,20 @@
                     </div>
 
                     <div class="chat-composer-main">
-                        <textarea id="chat-input" rows="1" maxlength="12000" placeholder="跟他说点什么…"></textarea>
+                        <textarea id="chat-input" rows="1" maxlength="12000" placeholder="和伙伴说说你现在的想法……"></textarea>
                         <button id="chat-send" type="submit" class="primary-button">发送</button>
                     </div>
 
                     <div class="chat-composer-tools">
                         <button id="chat-image-pick" type="button" class="ghost-button">图片</button>
-                        <span id="privacy-status" class="privacy-status">AI 请求使用已配置的模型服务</span>
+                        <span id="privacy-status" class="privacy-status">消息会发送给 AI 服务以生成回复，请勿输入密码等敏感信息。</span>
                     </div>
 
                     <input id="chat-image-input" type="file" accept="image/*" hidden>
                 </form>
             </div>
 
-            <aside id="context-panel" class="context-panel" aria-label="这次会发送什么">
+            <aside id="context-panel" class="context-panel" aria-label="高级上下文设置" hidden>
                 <section class="persona-box">
                     <div class="eyebrow">PERSONA</div>
                     <h3>他是谁</h3>
@@ -311,8 +383,8 @@
             <section class="hero-card">
                 <div>
                     <div class="eyebrow">MEMORY</div>
-                    <h2>他记得的一切</h2>
-                    <p class="muted">从你说的原话，到他记下的事实，再到他对你的判断——三层都在这里，一条都不藏。<strong>原话永不改写</strong>；事实能删；判断不能删，只能标异议或撤回。</p>
+                    <h2><span data-companion-name>行动搭档</span>记得的关于你</h2>
+                    <p class="muted">你可以查看伙伴记住的内容，也可以纠正不准确的记忆。</p>
                 </div>
                 <button id="her-refresh" class="ghost-button">刷新</button>
             </section>
@@ -320,25 +392,20 @@
             <nav id="her-nav" class="sub-nav" aria-label="记忆分区">
                 <button type="button" class="sub-nav-item" data-her-goto="quotes">原话</button>
                 <button type="button" class="sub-nav-item" data-her-goto="facts">事实</button>
-                <button type="button" class="sub-nav-item" data-her-goto="impressions">判断</button>
+                <button type="button" class="sub-nav-item" data-her-goto="impressions">印象</button>
                 <button type="button" class="sub-nav-item" data-her-goto="tags">标签</button>
-                <button type="button" class="sub-nav-item" data-her-goto="promises">承诺</button>
-                <button type="button" class="sub-nav-item" data-her-goto="rules">规则</button>
+                <button type="button" class="sub-nav-item" data-her-goto="promises">约定</button>
+                <button type="button" class="sub-nav-item" data-her-goto="rules">相处规则</button>
             </nav>
 
             <section class="panel" data-her-pane="quotes">
                 <div class="panel-header">
                     <div>
                         <div class="eyebrow">QUOTES</div>
-                        <h2>你说过的每一句话</h2>
+                        <h2>聊天原话</h2>
                     </div>
                 </div>
-                <p class="muted rules-hint">
-                    <strong>这里是他记下的全部原话</strong> ✓ —— 不只是"被抽成事实"的那些 ✓。
-                    ⚠️ 这一层<strong>只读</strong> ✗：原话只追加、永不改写 ✓，
-                    所以"他凭什么这么说"永远查得到 ✓。
-                    每条下面写着<strong>从它抽出了几条事实</strong>（没抽到也是正常的 ✓）。
-                </p>
+                <p class="muted rules-hint">这里保留聊天中的原始表达，方便你回看记忆来自哪里。</p>
                 <div id="quote-list" class="evidence-list"></div>
             </section>
 
@@ -346,15 +413,10 @@
                 <div class="panel-header">
                     <div>
                         <div class="eyebrow">FACTS</div>
-                        <h2>他记得的事实</h2>
+                        <h2><span data-companion-name>行动搭档</span>记住的事实</h2>
                     </div>
                 </div>
-                <p class="muted rules-hint">
-                    从你说过的话里抽出来的事实，每条都带着<strong>你的原话</strong>（最近 30 条）。
-                    记错了就<strong>删掉这条</strong>，然后<strong>重新说一遍</strong> ✓ ——
-                    文字不给手改，因为一改它就对不上原话了（不变量 5）✓。
-                    删的时候如果它是某条判断的<strong>唯一依据</strong>，他会拒绝并告诉你该补哪条 ✓。
-                </p>
+                <p class="muted rules-hint">这里是从聊天中整理出的事实。发现记错了，可以删除它，再告诉行动搭档正确的信息。</p>
                 <div id="observation-list" class="evidence-list"></div>
             </section>
 
@@ -362,13 +424,10 @@
                 <div class="panel-header">
                     <div>
                         <div class="eyebrow">JUDGEMENTS</div>
-                        <h2>他对你的判断</h2>
+                        <h2><span data-companion-name>行动搭档</span>对你的理解</h2>
                     </div>
                 </div>
-                <p class="muted rules-hint">
-                    每条判断都能点开看依据——依据是你说过的话。你可以认同、异议，或者改过之后撤回上一代。
-                    <strong>判断不能删</strong>（不变量 6）：他可以改看法，但不许假装从来没想过 ✓。
-                </p>
+                <p class="muted rules-hint">这些是行动搭档根据过往交流形成的阶段性理解。你可以查看依据、提出异议或撤回。</p>
                 <div id="her-impressions" class="her-list"></div>
             </section>
 
@@ -380,11 +439,7 @@
                     </div>
                     <button id="tag-new-toggle" type="button" class="ghost-button">+ 标签</button>
                 </div>
-                <p class="muted rules-hint">
-                    归纳靠标签判断「同类」—— <strong>同一个标签下攒够 3 条事实，才会形成一条判断</strong>。
-                    所以标签不是装饰，它是"把事想成一句话"的依据。
-                    删标签只取消分类，<strong>不会删掉事实</strong>。
-                </p>
+                <p class="muted rules-hint">标签帮助整理相似经历。删除标签只会取消分类，不会删除相关事实。</p>
 
                 <form id="tag-form" class="rule-form" hidden>
                     <label>名字
@@ -414,14 +469,14 @@
                 <div class="panel-header">
                     <div>
                         <div class="eyebrow">PROMISES</div>
-                        <h2>他答应过什么</h2>
+                        <h2>你们之间的约定</h2>
                     </div>
                     <button id="promise-new-toggle" type="button" class="ghost-button">+ 承诺</button>
                 </div>
-                <p class="muted rules-hint">他答应过的事，以及你当时的原话。带「别找我」时段的承诺可以被程序核对——因为能被验证守约，比记得更全更像人。</p>
+                <p class="muted rules-hint">这里记录你和行动搭档约定过的事情，方便日后回看。</p>
 
                 <form id="promise-form" class="rule-form" hidden>
-                    <label>他答应了什么（他的原话）
+                    <label><span data-companion-name>行动搭档</span>答应了什么（伙伴的原话）
                         <input id="promise-content" maxlength="600" placeholder="行。那你也别十一点后还醒着。" required>
                     </label>
                     <label>你的原话
@@ -443,11 +498,11 @@
                 <div class="panel-header">
                     <div>
                         <div class="eyebrow">RULES</div>
-                        <h2>他的规则</h2>
+                        <h2>伙伴的相处规则</h2>
                     </div>
                     <button id="rule-new-toggle" type="button" class="ghost-button">+ 规则</button>
                 </div>
-                <p class="muted rules-hint">聊天能改他，界面也能改他。界面手改的优先于他从聊天理解的——你随时能夺回控制权。</p>
+                <p class="muted rules-hint">你可以在这里设置伙伴需要遵守的规则，随时修改。</p>
 
                 <form id="rule-form" class="rule-form" hidden>
                     <label>规则内容
@@ -469,16 +524,29 @@
         <section id="settings-view" class="view">
             <section class="hero-card">
                 <div>
-                    <div class="eyebrow">SETTINGS</div>
-                    <h2>先让他能说话</h2>
-                    <p class="muted">API Key 只写进 <code>backend/.env</code>，<strong>不进数据库</strong>。保存后立即生效，不用重启服务。</p>
+                    <div class="eyebrow">设置</div>
+                    <h2>调整你的使用体验</h2>
+                    <p class="muted">选择喜欢的外观、伙伴形象和访问方式。AI 服务由应用提供，无需自行配置。</p>
                 </div>
             </section>
 
             <div class="content-grid settings-grid">
+                <div class="settings-service-note">
+                    <span class="settings-service-icon" aria-hidden="true">✦</span>
+                    <div>
+                        <strong>AI 服务由 Life AI 提供</strong>
+                        <p class="muted">当前演示环境使用项目方配置的测试服务，日常使用不需要填写 API Key 或选择模型。</p>
+                    </div>
+                </div>
+                <details class="settings-advanced">
+                    <summary>
+                        <span><strong>开发者设置</strong><small>仅项目维护者需要调整演示环境的 AI 服务配置</small></span>
+                        <span class="settings-advanced-toggle" aria-hidden="true">展开</span>
+                    </summary>
+                    <div class="settings-advanced-body">
                 <section class="panel">
                     <div class="panel-header">
-                        <div><div class="eyebrow">DEFAULT</div><h2>默认配置（三档的回落目标）</h2></div>
+                        <div><div class="eyebrow">AI SERVICE</div><h2>默认模型服务</h2></div>
                     </div>
                     <p class="muted">当前：<strong id="settings-key-state">读取中…</strong></p>
 
@@ -509,14 +577,14 @@
                     <p class="muted">配置文件：<code id="settings-env-path">—</code></p>
                 </section>
 
+                    </div>
+                </details>
+
                 <section class="panel wide-panel">
                     <div class="panel-header">
-                        <div><div class="eyebrow">PASSWORD</div><h2>访问密码</h2></div>
+                        <div><div class="eyebrow">PASSWORD</div><h2>访问保护</h2></div>
                     </div>
-                    <p class="muted">
-                        只有要让**别的设备**连进来时才需要 ✓（手机 / 平板 ✓）。
-                        设了之后<strong>立刻生效，不用重启</strong>，但这台浏览器会被顺手登录上 ✓。
-                    </p>
+                    <p class="muted">如果你想从手机或平板访问这台设备，可以设置访问密码。</p>
                     <div id="settings-password" class="settings-mode"></div>
                 </section>
 
@@ -530,16 +598,18 @@
 
                 <section class="panel wide-panel">
                     <div class="panel-header">
-                        <div><div class="eyebrow">PET</div><h2>你家的它</h2></div>
+                        <div><div class="eyebrow">COMPANION</div><h2>伙伴形象</h2></div>
                     </div>
-                    <p class="muted">
-                        立绘是她的角色，照片是<strong>你的所有权</strong> —— 有照片时
-                        <strong>照片就是卡片上的形象</strong>，四种状态靠旁边那句气泡说明；
-                        它是什么性格，用自己照片时<strong>你说了算</strong>（预设立绘的性格是固定的）。
-                    </p>
+                    <p class="muted">选择喜欢的伙伴形象，也可以上传自己的照片或修改名字。</p>
                     <div id="settings-pet" class="settings-mode"></div>
                 </section>
 
+                <details class="settings-advanced settings-advanced-secondary">
+                    <summary>
+                        <span><strong>内部管理</strong><small>调整伙伴内部设定与记忆处理流程</small></span>
+                        <span class="settings-advanced-toggle" aria-hidden="true">展开</span>
+                    </summary>
+                    <div class="settings-advanced-body">
                 <section class="panel wide-panel">
                     <div class="panel-header">
                         <div><div class="eyebrow">MODELS</div><h2>模型分档</h2></div>
@@ -605,25 +675,19 @@
                     </p>
                     <div id="impression-result" class="empty-state" hidden></div>
                 </section>
+                    </div>
+                </details>
 
                 <section class="panel wide-panel">
                     <div class="panel-header">
                         <div><div class="eyebrow">BACKUP</div><h2>导出 / 备份</h2></div>
                     </div>
-                    <p class="muted">
-                        这套东西的价值就是<strong>它记得你</strong> —— 而它只有一份。隔一阵备份一次。
-                    </p>
+                    <p class="muted">定期导出备份，可以在更换设备时保留自己的记录。</p>
                     <div class="button-row">
                         <a class="ghost-button" href="/api/v1/export/backup.zip" download>下载完整备份（.zip）</a>
                         <a class="ghost-button" href="/api/v1/export/json" download>导出为 JSON（可读）</a>
                     </div>
-                    <p class="muted">
-                        <strong>ZIP</strong> 里是 <code>app.db</code> + <code>images/</code>，
-                        <strong>可以直接换回去</strong>；服务端也会留一份
-                        （<code>backend/storage/backups/</code>）。
-                        <strong>JSON</strong> 不含图片文件，胜在能直接打开看。
-                        两个都<strong>不含 API Key</strong> —— 那在 <code>.env</code> 里，你自己留着。
-                    </p>
+                    <p class="muted">备份包含你的生活记录和上传图片，不包含 AI 服务密钥。</p>
                 </section>
             </div>
         </section>
@@ -646,6 +710,7 @@
         <label>标题 <input name="title" maxlength="200" required></label>
         <label>开始 <input name="start" type="datetime-local" required></label>
         <label>结束 <input name="end" type="datetime-local"></label>
+        <label>描述 <textarea name="description" rows="2"></textarea></label>
         <label>备注 <textarea name="note" rows="2"></textarea></label>
         <button class="primary-button" type="submit">保存日程</button>
     </form>
@@ -655,12 +720,55 @@
     <form id="deadline-form" class="dialog-form">
         <div class="dialog-title"><h3>新增 DDL</h3><button type="button" class="dialog-close">×</button></div>
         <label>标题 <input name="title" maxlength="200" required></label>
+        <label>描述 <textarea name="description" rows="2"></textarea></label>
         <label>截止 <input name="due" type="datetime-local" required></label>
         <label>优先级
-            <select name="priority"><option value="0">普通</option><option value="1">重要</option><option value="2">很重要</option></select>
+            <select name="priority">
+                <option value="0">0 · 最低</option>
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5 · 最高</option>
+            </select>
         </label>
         <button class="primary-button" type="submit">保存 DDL</button>
     </form>
+</dialog>
+
+
+
+<dialog id="pool-checkin-dialog" class="pool-checkin-dialog" aria-labelledby="pool-checkin-title">
+    <div class="pool-checkin">
+        <div class="dialog-title">
+            <div><div class="eyebrow">DAILY SORTING</div><h3 id="pool-checkin-title">调整 DDL 优先级</h3></div>
+            <button type="button" class="dialog-close">×</button>
+        </div>
+        <p class="muted pool-checkin-hint">
+            紧急程度按 DDL 自动计算；你只管设定<strong>优先级 0–5</strong>。
+            0 最低、5 最高，点一下档位即保存，可随时再改。
+        </p>
+        <p id="pool-checkin-summary" class="muted pool-checkin-summary"></p>
+
+        <div class="pool-mini-water" id="pool-mini-water">
+            <span class="pool-cross pool-cross-h" aria-hidden="true"></span>
+            <span class="pool-cross pool-cross-v" aria-hidden="true"></span>
+            <div class="pool-quadrants" aria-hidden="true">
+                <div class="pool-quad q1"><b>高优先级 · 紧急</b><i>立刻做</i></div>
+                <div class="pool-quad q2"><b>高优先级 · 不紧急</b><i>安排时间</i></div>
+                <div class="pool-quad q3"><b>低优先级 · 紧急</b><i>快速处理</i></div>
+                <div class="pool-quad q4"><b>低优先级 · 不紧急</b><i>有空再说</i></div>
+            </div>
+            <div id="pool-mini-fish-layer" class="pool-fish-layer"></div>
+        </div>
+        <div class="pool-checkin-legend muted">上排＝高优先级（3–5），下排＝低优先级（0–2）；左列＝紧急，右列＝不紧急。</div>
+
+        <div id="pool-checkin-list" class="pool-checkin-list"></div>
+
+        <div class="pool-checkin-actions">
+            <button id="pool-checkin-done" type="button" class="primary-button">完成调整</button>
+        </div>
+    </div>
 </dialog>
 
 <dialog id="habit-dialog">
@@ -678,10 +786,29 @@
         <div id="habit-number-fields" hidden>
             <label>单位 <input name="unit" placeholder="ml / 页 / 次"></label>
             <label>目标值 <input name="target_value" type="number" step="any"></label>
+            <label>累计方式
+                <select name="aggregation_mode">
+                    <option value="sum">累加</option>
+                    <option value="latest">以最新记录为准</option>
+                    <option value="max">取最大值</option>
+                    <option value="min">取最小值</option>
+                </select>
+            </label>
         </div>
         <div id="habit-time-fields" hidden>
             <label>目标时间 <input name="target_text" type="time" value="23:30"></label>
             <label>跨日锚点 <input name="time_anchor" type="time" value="18:00"></label>
+        </div>
+        <div id="habit-operator-fields" hidden>
+            <label>目标比较方式
+                <select name="target_operator">
+                    <option value=">=">至少达到（≥）</option>
+                    <option value="<=">不超过（≤）</option>
+                    <option value="=">等于（=）</option>
+                    <option value=">">大于（＞）</option>
+                    <option value="<">小于（＜）</option>
+                </select>
+            </label>
         </div>
         <button class="primary-button" type="submit">创建习惯</button>
     </form>
@@ -693,6 +820,7 @@
         <label>发生了什么 <input name="title" maxlength="200" required></label>
         <label>开始 <input name="start" type="datetime-local" required></label>
         <label>结束 <input name="end" type="datetime-local"></label>
+        <label>备注 <textarea name="note" rows="2"></textarea></label>
         <button class="primary-button" type="submit">记到时间轴</button>
     </form>
 </dialog>
@@ -727,8 +855,9 @@
         </div>
         <div class="sub-nav" data-list-filter="schedule">
             <button type="button" class="sub-nav-item" data-filter-value="all">全部</button>
-            <button type="button" class="sub-nav-item" data-filter-value="completed">已完成</button>
             <button type="button" class="sub-nav-item" data-filter-value="pending">未完成</button>
+            <button type="button" class="sub-nav-item" data-filter-value="completed">已完成</button>
+            <button type="button" class="sub-nav-item" data-filter-value="cancelled">已取消</button>
         </div>
         <div id="schedule-all-list" class="stack-list list-scroll"></div>
     </div>
@@ -742,8 +871,9 @@
         </div>
         <div class="sub-nav" data-list-filter="deadline">
             <button type="button" class="sub-nav-item" data-filter-value="all">全部</button>
-            <button type="button" class="sub-nav-item" data-filter-value="completed">已完成</button>
             <button type="button" class="sub-nav-item" data-filter-value="pending">未完成</button>
+            <button type="button" class="sub-nav-item" data-filter-value="completed">已完成</button>
+            <button type="button" class="sub-nav-item" data-filter-value="cancelled">已取消</button>
         </div>
         <div id="deadline-all-list" class="stack-list list-scroll"></div>
     </div>

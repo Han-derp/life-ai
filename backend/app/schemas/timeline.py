@@ -8,6 +8,13 @@ class TimelineCreate(BaseModel):
     note: str | None = None
 
 
+class TimelineUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    start_at_local: str | None = None
+    end_at_local: str | None = None
+    note: str | None = None
+
+
 class TimelineResponse(BaseModel):
     id: int
     title: str

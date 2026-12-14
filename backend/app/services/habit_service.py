@@ -8,7 +8,7 @@ from app.core.time_utils import (
     utc_now,
 )
 from app.database.connection import get_connection
-from app.schemas.habit import HabitCreate, HabitLogRequest
+from app.schemas.habit import HabitCreate, HabitLogRequest, HabitUpdate
 
 
 _ALLOWED_TYPES = {"boolean", "numeric", "duration", "time"}
@@ -133,6 +133,90 @@ def create_habit(data: HabitCreate) -> dict:
     return get_habit_today(habit_id)
 
 
+def update_habit(habit_id: int, data: HabitUpdate) -> dict:
+    """Update a habit's editable definition while preserving its check-in history.
+
+    Changing the tracking type is allowed only before the first log exists because
+    historical values have type-specific meanings and cannot be safely reinterpreted.
+    """
+    fields = data.model_dump(exclude_unset=True)
+    now = to_utc_iso(utc_now())
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM habits WHERE id = ?", (habit_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("习惯不存在。")
+
+        tracking_type = (fields.get("tracking_type") or row["tracking_type"]).strip().lower()
+        if tracking_type not in _ALLOWED_TYPES:
+            raise DomainValidationError("不支持的习惯类型。")
+        if tracking_type != row["tracking_type"]:
+            count = conn.execute(
+                "SELECT COUNT(*) AS n FROM habit_logs WHERE habit_id = ?", (habit_id,)
+            ).fetchone()["n"]
+            if count:
+                raise DomainValidationError("这个习惯已有打卡历史，不能更换记录方式；可以修改名称和目标，或新建一个习惯。")
+
+        aggregation = fields.get("aggregation_mode", row["aggregation_mode"])
+        if aggregation is None:
+            aggregation = "latest" if tracking_type in {"boolean", "time"} else "sum"
+        if aggregation not in _ALLOWED_AGG:
+            raise DomainValidationError("不支持的聚合方式。")
+
+        name = fields.get("name", row["name"])
+        if name is None or not name.strip():
+            raise DomainValidationError("习惯名称不能为空。")
+        unit = fields.get("unit", row["unit"])
+        target_value = fields.get("target_value", row["target_value"])
+        target_text = fields.get("target_text", row["target_text"])
+        operator = fields.get("target_operator", row["target_operator"])
+        anchor_input = fields.get("time_anchor")
+        if anchor_input is None and row["time_anchor_minute"] is not None:
+            minute = int(row["time_anchor_minute"])
+            anchor_input = f"{minute // 60:02d}:{minute % 60:02d}"
+        anchor_minute = None
+
+        if tracking_type == "boolean":
+            operator = None
+            target_value = None
+            target_text = None
+        elif tracking_type == "time":
+            if not target_text or not anchor_input:
+                raise DomainValidationError("时间点习惯需要填写目标时间和跨日锚点。")
+            try:
+                anchor_minute = minutes_from_midnight(anchor_input)
+                target_value = float(normalize_time_minutes(target_text, anchor_minute))
+            except ValueError as exc:
+                raise DomainValidationError("时间习惯的目标时间或锚点格式无效。") from exc
+            operator = operator or "<="
+            if operator not in _ALLOWED_OP:
+                raise DomainValidationError("不支持的目标比较方式。")
+        else:
+            target_text = None
+            operator = operator or ">="
+            if operator not in _ALLOWED_OP:
+                raise DomainValidationError("不支持的目标比较方式。")
+
+        conn.execute(
+            """UPDATE habits SET name = ?, tracking_type = ?, aggregation_mode = ?,
+               unit = ?, target_value = ?, target_text = ?, target_operator = ?,
+               time_anchor_minute = ?, updated_at = ? WHERE id = ?""",
+            (
+                name.strip(), tracking_type, aggregation,
+                unit.strip() if unit else None, target_value, target_text,
+                operator, anchor_minute, now, habit_id,
+            ),
+        )
+        day = local_today(APP_TIMEZONE)
+        updated = conn.execute(
+            """SELECT h.*, l.value_bool, l.value_number, l.value_text
+               FROM habits h LEFT JOIN habit_logs l
+                 ON l.habit_id = h.id AND l.local_date = ?
+               WHERE h.id = ?""",
+            (day, habit_id),
+        ).fetchone()
+    return _habit_row_to_today(updated)
+
+
 #: 「养成中 / 已结束」→ `habits.active` 的取值。
 #: ⚠️ 归档 = `active = 0` ✓，**打卡记录一条都不删** ✓（那个是 `remove_habit()` 的事 ✗）。
 _HABIT_STATUSES = {"active": 1, "archived": 0}
@@ -245,10 +329,9 @@ def log_habit(habit_id: int, data: HabitLogRequest, local_date: str | None = Non
         elif tracking_type in {"numeric", "duration"}:
             if data.value_number is None:
                 raise DomainValidationError("数值习惯必须提供 value_number。")
-            value_number = _aggregate(
-                value_number,
-                float(data.value_number),
-                habit["aggregation_mode"] or "latest",
+            incoming = float(data.value_number)
+            value_number = incoming if data.replace_existing else _aggregate(
+                value_number, incoming, habit["aggregation_mode"] or "latest"
             )
             value_text = None
             value_bool = None

@@ -12,7 +12,7 @@ async function renderPrivacyStatus() {
     const box = el("privacy-status");
     if (!box) return;
     box.textContent =
-        "⚠️ AI 请求会发送到设置中配置的模型服务地址；若使用第三方云服务，聊天、记忆与图片内容会离开本机。";
+        "消息会发送给 AI 服务以生成回复，请勿输入密码等敏感信息。";
     box.className = "privacy-status cloud";
 }
 
@@ -422,10 +422,13 @@ export async function loadChat() {
     const messages = await get("/chat/messages?limit=120");
     el("chat-messages").replaceChildren();
 
+    const starters = el("chat-starters");
+    if (starters) starters.hidden = messages.length > 0;
+
     if (!messages.length) {
         const placeholder = document.createElement("div");
         placeholder.className = "empty-state";
-        placeholder.textContent = "这里还没有聊天。你可以直接问他今天怎么样。";
+        placeholder.textContent = "这里还没有聊天。可以先说说今天的心情，或告诉伙伴你遇到的事。";
         el("chat-messages").appendChild(placeholder);
     } else {
         for (const message of messages) appendMessage(message);
@@ -519,5 +522,8 @@ export function initChat() {
             await send(el("chat-input").value);
         }
     });
-    el("quick-today-question").addEventListener("click", () => send("我今天怎么样？"));
+    el("quick-today-question").addEventListener("click", () => send("陪我聊聊今天吧。"));
+    document.querySelectorAll("[data-chat-prompt]").forEach((button) => {
+        button.addEventListener("click", () => send(button.dataset.chatPrompt || ""));
+    });
 }

@@ -12,11 +12,23 @@ class HabitCreate(BaseModel):
     time_anchor: str | None = None
 
 
+class HabitUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    tracking_type: str | None = None
+    aggregation_mode: str | None = None
+    unit: str | None = Field(default=None, max_length=30)
+    target_value: float | None = None
+    target_text: str | None = None
+    target_operator: str | None = None
+    time_anchor: str | None = None
+
+
 class HabitLogRequest(BaseModel):
     value_bool: bool | None = None
     value_number: float | None = None
     value_text: str | None = None
     note: str | None = None
+    replace_existing: bool = False
 
 
 class HabitTodayResponse(BaseModel):

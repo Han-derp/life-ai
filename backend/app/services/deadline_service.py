@@ -121,11 +121,9 @@ def update_deadline(deadline_id: int, data: DeadlineUpdate) -> dict:
         row = conn.execute("SELECT * FROM deadlines WHERE id = ?", (deadline_id,)).fetchone()
         if row is None:
             raise NotFoundError("DDL 不存在。")
-        if row["completion_status"] != "pending":
-            raise DomainValidationError("只有 pending DDL 可以编辑。")
-
+        fields = data.model_dump(exclude_unset=True)
         title = data.title.strip() if data.title is not None else row["title"]
-        description = data.description if data.description is not None else row["description"]
+        description = fields["description"] if "description" in fields else row["description"]
         due_at = row["due_at"]
         if data.due_at_local is not None:
             try:
@@ -173,6 +171,24 @@ def complete_deadline(deadline_id: int) -> dict:
 
 def cancel_deadline(deadline_id: int) -> dict:
     return _set_status(deadline_id, "cancelled")
+
+
+def reopen_deadline(deadline_id: int) -> dict:
+    """Restore a completed/cancelled deadline to pending without losing its content."""
+    now = to_utc_iso(utc_now())
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM deadlines WHERE id = ?", (deadline_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("DDL 不存在。")
+        if row["completion_status"] != "pending":
+            conn.execute(
+                """UPDATE deadlines
+                   SET completion_status = 'pending', completed_at = NULL,
+                       cancelled_at = NULL, updated_at = ? WHERE id = ?""",
+                (now, deadline_id),
+            )
+        updated = conn.execute("SELECT * FROM deadlines WHERE id = ?", (deadline_id,)).fetchone()
+    return _row_to_dict(updated)
 
 
 def remove_deadline(deadline_id: int) -> dict:

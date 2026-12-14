@@ -111,7 +111,7 @@ def test_every_relative_import_resolves():
 PLAN_KINDS = {"schedule": "日程", "deadline": "DDL", "habit": "习惯"}
 
 
-def test_each_plan_list_offers_exactly_the_three_filters():
+def test_each_plan_list_offers_all_status_filters():
     html = _read("index.html")
     today_js = (FRONTEND / "js" / "today.js").read_text("utf-8")
 
@@ -124,7 +124,8 @@ def test_each_plan_list_offers_exactly_the_three_filters():
         assert declared, f"today.js 里找不到 {kind} 的 PLAN_FILTERS ✗"
         js_values = re.findall(r'"([^"]+)"', declared.group(1))
 
-        assert len(html_values) == 3, f"{label} 应该正好三类，现在是 {html_values}"
+        expected_count = 4 if kind in {"schedule", "deadline"} else 3
+        assert len(html_values) == expected_count, f"{label} 筛选项数量不正确：{html_values}"
         assert html_values == js_values, (
             f"{label} 的筛选按钮和 today.js 的 PLAN_FILTERS 对不上："
             f"HTML={html_values} JS={js_values}"
@@ -592,3 +593,110 @@ def test_the_trait_chip_never_grows_the_120px_card():
     )
 
 
+
+
+# ---------- 12. DDL 原生六档优先级与四象限契约 ----------
+
+
+def test_deadline_schema_accepts_only_native_priority_values_zero_through_five():
+    """DDL priority is a native 0–5 value; the frontend must not compress it."""
+    import pytest
+    from pydantic import ValidationError
+
+    from app.schemas.deadline import DeadlineCreate, DeadlineUpdate
+
+    for priority in range(6):
+        created = DeadlineCreate(
+            title="priority contract",
+            due_at_local="2026-12-14T10:00",
+            priority=priority,
+        )
+        updated = DeadlineUpdate(priority=priority)
+        assert created.priority == priority
+        assert updated.priority == priority
+
+    for priority in (-1, 6):
+        with pytest.raises(ValidationError):
+            DeadlineCreate(
+                title="invalid priority",
+                due_at_local="2026-12-14T10:00",
+                priority=priority,
+            )
+        with pytest.raises(ValidationError):
+            DeadlineUpdate(priority=priority)
+
+
+def test_ddl_pool_uses_all_six_native_priority_values_and_exact_quadrant_layout():
+    pool_js = (FRONTEND / "js" / "ddl-pool.js").read_text("utf-8")
+    assert re.search(r"const PRIORITY_LEVELS = \[0,\s*1,\s*2,\s*3,\s*4,\s*5\]", pool_js)
+    assert "const HIGH_PRIORITY_MIN = 3" in pool_js
+    assert "export function layout(" in pool_js
+    assert "const PRIORITY_Y =" in pool_js
+    assert "function urgencyFraction(item)" in pool_js
+    assert "for (let round = 0; round < 36; round += 1)" not in pool_js
+    assert "const minX =" not in pool_js
+    assert "hooks.editDeadline(item)" in pool_js
+
+
+def test_ddl_create_form_exposes_all_six_priorities_and_quadrant_axes():
+    html = _read("index.html")
+    pool_js = (FRONTEND / "js" / "ddl-pool.js").read_text("utf-8")
+
+    priority_select = re.search(r'<select name="priority">(.*?)</select>', html, re.S)
+    assert priority_select, "新增 DDL 表单缺少优先级选择框"
+    values = re.findall(r'<option value="(\d+)"', priority_select.group(1))
+    assert values == ["0", "1", "2", "3", "4", "5"]
+
+    assert 'id="pool-water"' in html
+    assert 'id="pool-fish-layer"' in html
+    assert 'id="pool-checkin-dialog"' in html
+    assert "优先级（0–5）" in pool_js
+
+
+# ---------- Final review regressions: habit input, reminders and action lifecycle ----------
+
+
+def test_sum_habit_input_is_an_increment_and_correction_is_explicit():
+    today_js = (FRONTEND / "js" / "today.js").read_text("utf-8")
+    body = re.search(r"function habitControl\(item\) \{(.*?)\n\}", today_js, re.S)
+    assert body, "habitControl() 不见了"
+    code = body.group(1)
+    assert 'const isSum = item.aggregation_mode === "sum"' in code
+    assert 'if (isSum) input.value = ""' in code, "累计习惯不能预填已累计值作为本次增量"
+    assert 'actionButton("更正今日记录"' in code
+    assert "replace_existing: true" in code, "更正必须替换当天累计值，而不是再次累加"
+
+
+def test_completed_habits_do_not_keep_the_single_reminder_in_pending_state():
+    today_js = (FRONTEND / "js" / "today.js").read_text("utf-8")
+    body = re.search(r"export function hasPendingItems\(\) \{(.*?)\n\}", today_js, re.S)
+    assert body, "hasPendingItems() 不见了"
+    assert re.search(r"item\.active\s*&&\s*item\.met\s*!==\s*true", body.group(1)), (
+        "已达标的习惯不应继续让顶部提醒显示为有待办"
+    )
+
+
+def test_cancelled_action_plan_steps_are_read_only():
+    action_js = (FRONTEND / "js" / "action-center.js").read_text("utf-8")
+    body = re.search(r"function stepButtons\(plan, step\) \{(.*?)\n\}", action_js, re.S)
+    assert body, "stepButtons() 不见了"
+    code = body.group(1)
+    guard = code.find('if (plan.status === "cancelled")')
+    pending_actions = code.find('if (step.status === "pending")')
+    assert guard >= 0 and pending_actions > guard, "取消计划必须在构建步骤操作前进入只读分支"
+    assert 'note.textContent = "计划已结束"' in code
+
+
+def test_pomodoro_cancel_confirmation_matches_persisted_behavior():
+    today_js = (FRONTEND / "js" / "today.js").read_text("utf-8")
+    assert "已专注的时间仍会保留在时间轴和实际耗时中" in today_js
+    assert "不会写入实际时间轴" not in today_js
+
+
+def test_memory_view_uses_the_configured_companion_name():
+    her_js = (FRONTEND / "js" / "her.js").read_text("utf-8")
+    html = _read("index.html")
+    assert 'get("/pet/profile")' in her_js
+    assert 'querySelectorAll("[data-companion-name]")' in her_js
+    assert 'data-companion-name' in html
+    assert "糯米" not in her_js

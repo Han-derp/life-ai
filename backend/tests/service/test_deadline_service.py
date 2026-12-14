@@ -8,6 +8,7 @@ from app.services.deadline_service import (
     create_deadline,
     get_deadline,
     list_deadlines,
+    reopen_deadline,
     update_deadline,
 )
 
@@ -67,11 +68,12 @@ def test_list_deadlines_rejects_invalid_status():
         list_deadlines("not-a-status")
 
 
-def test_update_deadline_only_allowed_when_pending():
+def test_update_deadline_remains_editable_after_completion():
     deadline = _make()
     complete_deadline(deadline["id"])
-    with pytest.raises(DomainValidationError):
-        update_deadline(deadline["id"], DeadlineUpdate(title="改标题"))
+    updated = update_deadline(deadline["id"], DeadlineUpdate(title="完成后改标题"))
+    assert updated["title"] == "完成后改标题"
+    assert updated["completion_status"] == "completed"
 
 
 def test_update_deadline_changes_fields():
@@ -93,3 +95,11 @@ def test_cancel_deadline_sets_status():
     deadline = _make()
     cancelled = cancel_deadline(deadline["id"])
     assert cancelled["completion_status"] == "cancelled"
+
+
+def test_reopen_deadline_restores_pending_and_can_be_edited_again():
+    deadline = _make()
+    complete_deadline(deadline["id"])
+    reopened = reopen_deadline(deadline["id"])
+    assert reopened["completion_status"] == "pending"
+    assert update_deadline(deadline["id"], DeadlineUpdate(priority=5))["priority"] == 5

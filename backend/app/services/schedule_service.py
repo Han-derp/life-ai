@@ -116,17 +116,15 @@ def update_schedule(event_id: int, data: ScheduleUpdate) -> dict:
         row = conn.execute("SELECT * FROM schedule_events WHERE id = ?", (event_id,)).fetchone()
         if row is None:
             raise NotFoundError("日程不存在。")
-        if row["completion_status"] != "pending":
-            raise DomainValidationError("只有 pending 日程可以编辑。")
-
+        fields = data.model_dump(exclude_unset=True)
         title = data.title.strip() if data.title is not None else row["title"]
-        description = data.description if data.description is not None else row["description"]
-        note = data.note if data.note is not None else row["note"]
+        description = fields["description"] if "description" in fields else row["description"]
+        note = fields["note"] if "note" in fields else row["note"]
         start = row["start_at"]
         end = row["end_at"]
-        if data.start_at_local is not None or data.end_at_local is not None:
+        if "start_at_local" in fields or "end_at_local" in fields:
             start_local = data.start_at_local or utc_to_local_iso(start, APP_TIMEZONE)
-            end_local = data.end_at_local if data.end_at_local is not None else (
+            end_local = data.end_at_local if "end_at_local" in fields else (
                 utc_to_local_iso(end, APP_TIMEZONE) if end else None
             )
             start, end = _convert_times(start_local, end_local)
@@ -170,3 +168,21 @@ def complete_schedule(event_id: int) -> dict:
 
 def cancel_schedule(event_id: int) -> dict:
     return _set_status(event_id, "cancelled")
+
+
+def reopen_schedule(event_id: int) -> dict:
+    """Restore a completed/cancelled schedule to pending without losing its content."""
+    now = to_utc_iso(utc_now())
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM schedule_events WHERE id = ?", (event_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("日程不存在。")
+        if row["completion_status"] != "pending":
+            conn.execute(
+                """UPDATE schedule_events
+                   SET completion_status = 'pending', completed_at = NULL,
+                       cancelled_at = NULL, updated_at = ? WHERE id = ?""",
+                (now, event_id),
+            )
+        updated = conn.execute("SELECT * FROM schedule_events WHERE id = ?", (event_id,)).fetchone()
+    return _row_to_dict(updated)

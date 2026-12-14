@@ -17,6 +17,7 @@ def plan():
 
 def test_pause_resume_cancel_and_retry(client,monkeypatch):
     pid,sid=plan()
+    steps.start_step(pid, sid)
     now=[datetime(2026,11,14,1,tzinfo=timezone.utc)]
     monkeypatch.setattr(timer,'utc_now',lambda:now[0])
     t=timer.start_pomodoro(PomodoroStart(action_step_id=sid))
@@ -42,6 +43,7 @@ def test_pause_resume_cancel_and_retry(client,monkeypatch):
 
 def test_finish_while_paused_and_stats(client,monkeypatch):
     pid,sid=plan()
+    steps.start_step(pid, sid)
     now=[datetime(2026,11,14,1,tzinfo=timezone.utc)]
     monkeypatch.setattr(timer,'utc_now',lambda:now[0])
     t=timer.start_pomodoro(PomodoroStart(action_step_id=sid))

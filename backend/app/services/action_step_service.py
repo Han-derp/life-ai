@@ -34,11 +34,18 @@ def _row(row) -> dict:
 def _step(conn, plan_id: int, step_id: int):
     """取一步 ✓（顺带校验"它属于这个计划" ✓ —— 不能跨计划点 ✓）。"""
     row = conn.execute(
-        "SELECT * FROM action_plan_steps WHERE id = ? AND plan_id = ?",
+        """
+        SELECT s.*, p.status AS plan_status
+        FROM action_plan_steps AS s
+        JOIN action_plans AS p ON p.id = s.plan_id
+        WHERE s.id = ? AND s.plan_id = ?
+        """,
         (step_id, plan_id),
     ).fetchone()
     if row is None:
         raise NotFoundError("这一步不存在。")
+    if row["plan_status"] == "cancelled":
+        raise DomainValidationError("这份计划已经结束，不能继续修改步骤。")
     return row
 
 

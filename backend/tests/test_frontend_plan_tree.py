@@ -52,6 +52,7 @@ for (const [name, filter] of Object.entries(spec.cases)) {
         total: group.total,
     }));
 }
+if (Object.hasOwn(spec, "queueItems")) out.priorityQueue = mod.sortPriorityQueue(spec.queueItems).map((item) => item.id);
 process.stdout.write(JSON.stringify(out));
 """
 
@@ -101,7 +102,7 @@ def node_path():
     return node
 
 
-def _run(node, workdir: Path, items, cases):
+def _run(node, workdir: Path, items, cases, queue_items=None):
     """把 `plan-tree.js` 复制成 `.mjs` ✓，配一个临时驱动跑一遍 ✓，返回结果 ✓。
 
     ⚠️ 文件名必须是 `.mjs` ✗ —— Node 默认把 `.js` 当 CommonJS ✓，
@@ -119,7 +120,10 @@ def _run(node, workdir: Path, items, cases):
     driver = workdir / "driver.mjs"
     driver.write_text(_DRIVER, encoding="utf-8")
     spec = workdir / "spec.json"
-    spec.write_text(json.dumps({"items": items, "cases": cases}), encoding="utf-8")
+    payload = {"items": items, "cases": cases}
+    if queue_items is not None:
+        payload["queueItems"] = queue_items
+    spec.write_text(json.dumps(payload), encoding="utf-8")
 
     result = subprocess.run(
         [node, str(driver), str(spec), module.as_uri()],
@@ -201,3 +205,16 @@ def test_empty_input_returns_empty(node_path, tmp_path):
     result = _run(node_path, tmp_path, [], {"全部": "all"})
 
     assert result == {"全部": []}
+
+
+def test_priority_queue_is_stable_and_matches_its_visible_rule(node_path, tmp_path):
+    queue_items = [
+        {"id": 7, "priority": 3, "due_at": "2030-01-03T10:00:00Z", "completion_status": "pending", "parent_id": None},
+        {"id": 3, "priority": 5, "due_at": "2030-01-09T10:00:00Z", "completion_status": "pending", "parent_id": None},
+        {"id": 2, "priority": 5, "due_at": "2030-01-02T10:00:00Z", "completion_status": "pending", "parent_id": None},
+        {"id": 1, "priority": 5, "due_at": "2030-01-02T10:00:00Z", "completion_status": "pending", "parent_id": None},
+        {"id": 4, "priority": 4, "due_at": "2030-01-01T10:00:00Z", "completion_status": "completed", "parent_id": None},
+        {"id": 5, "priority": 5, "due_at": "2030-01-01T10:00:00Z", "completion_status": "pending", "parent_id": 1},
+    ]
+    result = _run(node_path, tmp_path, ITEMS, CASES, queue_items=queue_items)
+    assert result["priorityQueue"] == [1, 2, 3, 7]

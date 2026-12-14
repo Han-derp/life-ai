@@ -1,50 +1,51 @@
-import { get } from "./api.js";
+import { hasPendingItems } from "./today.js";
 
 const el = (id) => document.getElementById(id);
+let hasOpenActionPlan = false;
 
-/**
- * 站内提醒 ✓（2026-10-05 第三轮 ✓）。
- *
- * ⚠️ **不催命** ✗ —— 每条都带一个**动作** ✓，最多 5 条 ✓（后端已经砍好 ✓）。
- * ⚠️ **不弹浏览器通知** ✗ —— "关闭浏览器之后的通知"是**另一个交付能力** ✓
- * （用户明确划的边界），这里只做**打开页面时**看得见的那一条 ✓。
- * ⚠️ 拉不到就**安静地不显示** ✗ —— 提醒只是提醒，不该自己变成一个错误 ✓。
- */
-
-async function refresh() {
+function render() {
     const box = el("reminder-strip");
     if (!box) return;
+
+    const hasPending = hasPendingItems() || hasOpenActionPlan;
     box.replaceChildren();
-    try {
-        const items = await get("/reminders");
-        if (!items.length) {
-            box.hidden = true;
-            return;
-        }
-        for (const item of items) {
-            const row = document.createElement("div");
-            row.className = `reminder-row ${item.urgency}`;
 
-            const title = document.createElement("span");
-            title.className = "reminder-title";
-            title.textContent = item.title;
+    const row = document.createElement("div");
+    row.className = "reminder-row";
 
-            const action = document.createElement("span");
-            action.className = "reminder-action";
-            action.textContent = item.action;
+    const icon = document.createElement("span");
+    icon.className = "reminder-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = hasPending ? "☀" : "♡";
 
-            row.append(title, action);
-            box.append(row);
-        }
-        box.hidden = false;
-    } catch (error) {
-        box.hidden = true;
-    }
+    const copy = document.createElement("div");
+    copy.className = "reminder-copy";
+
+    const title = document.createElement("strong");
+    title.className = "reminder-title";
+    title.textContent = hasPending ? "今天也慢慢来" : "今天没有待办";
+
+    const message = document.createElement("span");
+    message.className = "reminder-message";
+    message.textContent = hasPending
+        ? "不用一次完成所有事情，先从一件最合适的小事开始吧。"
+        : "给自己一点自由时间吧，想做什么时再慢慢安排。";
+
+    copy.append(title, message);
+    row.append(icon, copy);
+    box.append(row);
+    box.hidden = false;
 }
 
 export function initReminders() {
-    if (!el("reminder-strip")) return;
-    refresh();
+    const box = el("reminder-strip");
+    if (!box) return;
+    render();
+    window.addEventListener("today:refreshed", render);
+    window.addEventListener("action-plans:refreshed", (event) => {
+        hasOpenActionPlan = Boolean(event.detail?.hasPending);
+        render();
+    });
 }
 
-export const refreshReminders = refresh;
+export const refreshReminders = render;

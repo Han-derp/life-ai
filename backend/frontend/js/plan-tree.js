@@ -16,6 +16,20 @@ export const timeOf = (iso) => {
     return Number.isNaN(value) ? Number.POSITIVE_INFINITY : value;
 };
 
+/** DDL 主任务队列：优先级降序、截止时间升序、ID 升序，结果完全确定。 */
+export function sortPriorityQueue(items) {
+    return [...(items || [])]
+        .filter((item) => item.completion_status === "pending" && item.parent_id == null)
+        .sort((a, b) => {
+            const priority = Number(b.priority ?? 0) - Number(a.priority ?? 0);
+            if (priority) return priority;
+            const due = timeOf(a.due_at || a.due_at_local) - timeOf(b.due_at || b.due_at_local);
+            if (due) return due;
+            return Number(a.id) - Number(b.id);
+        });
+}
+
+
 /**
  * DDL / 日程的排序。三种筛选口径**不一样** ✓：
  *

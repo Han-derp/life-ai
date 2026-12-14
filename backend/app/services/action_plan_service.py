@@ -3,7 +3,7 @@ import json
 from app.core.exceptions import DomainValidationError, NotFoundError
 from app.core.time_utils import to_utc_iso, utc_now
 from app.database.connection import get_connection
-from app.schemas.action_plan import ActionPlanCreate
+from app.schemas.action_plan import ActionPlanCreate, ActionPlanUpdate
 from app.services import action_step_service
 
 
@@ -119,6 +119,191 @@ def list_plans(status: str | None = None) -> list[dict]:
             (status, status),
         ).fetchall()
     return [_with_steps(_row(row)) for row in rows]
+
+
+def update_plan(plan_id: int, data: ActionPlanUpdate) -> dict:
+    """Edit user-facing plan text without rebuilding or resetting execution steps."""
+    fields = data.model_dump(exclude_unset=True)
+    if not fields:
+        return get_plan(plan_id)
+    now = to_utc_iso(utc_now())
+    assignments = []
+    values = []
+    for key in ("title", "reason", "minimum_plan", "fallback_plan", "blocking_type"):
+        if key in fields:
+            value = fields[key]
+            if key == "title":
+                if value is None or not value.strip():
+                    raise DomainValidationError("计划标题不能为空。")
+                value = value.strip()
+            assignments.append(f"{key} = ?")
+            values.append(value)
+    for key, column in (("assumptions", "assumptions_json"), ("needs_confirmation", "needs_confirmation_json")):
+        if key in fields:
+            assignments.append(f"{column} = ?")
+            values.append(json.dumps(fields[key] or [], ensure_ascii=False))
+    with get_connection() as conn:
+        row = conn.execute("SELECT id FROM action_plans WHERE id = ?", (plan_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("行动计划不存在。")
+        assignments.append("updated_at = ?")
+        values.extend([now, plan_id])
+        conn.execute(
+            f"UPDATE action_plans SET {', '.join(assignments)} WHERE id = ?",
+            values,
+        )
+    return get_plan(plan_id)
+
+
+def delete_plan(plan_id: int) -> dict:
+    """只允许删除尚未确认、没有执行或外部关联的草稿。"""
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        plan = conn.execute(
+            "SELECT id, status FROM action_plans WHERE id = ?", (plan_id,)
+        ).fetchone()
+        if plan is None:
+            raise NotFoundError("行动计划不存在。")
+        if plan["status"] != "draft":
+            raise DomainValidationError(
+                "只有尚未确认的草稿可以直接删除；已确认的计划请使用「结束计划」保留记录。"
+            )
+
+        steps = conn.execute(
+            "SELECT * FROM action_plan_steps WHERE plan_id = ?", (plan_id,)
+        ).fetchall()
+        if any(
+            step["status"] != "pending"
+            or step["deadline_id"] is not None
+            or step["schedule_id"] is not None
+            or step["actual_seconds"] > 0
+            or step["pomodoro_count"] > 0
+            or step["interruption_count"] > 0
+            for step in steps
+        ):
+            raise DomainValidationError(
+                "这份草稿已经有执行或关联记录，不能直接删除；请结束计划以保留记录。"
+            )
+
+        running = conn.execute(
+            """
+            SELECT 1 FROM pomodoro_sessions AS p
+            JOIN action_plan_steps AS s ON s.id = p.action_step_id
+            WHERE s.plan_id = ? AND p.status = 'running'
+            LIMIT 1
+            """,
+            (plan_id,),
+        ).fetchone()
+        if running:
+            raise DomainValidationError("这份计划关联着正在进行的专注，请先结束专注。")
+
+        conn.execute("DELETE FROM action_plans WHERE id = ?", (plan_id,))
+    return {"id": plan_id, "deleted": True}
+
+
+def delete_step(plan_id: int, step_id: int) -> dict:
+    """删除尚未开始、没有执行记录或外部关联的一步，并保持步骤顺序连续。"""
+    now = to_utc_iso(utc_now())
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        plan = conn.execute(
+            "SELECT id, status FROM action_plans WHERE id = ?", (plan_id,)
+        ).fetchone()
+        if plan is None:
+            raise NotFoundError("行动计划不存在。")
+        if plan["status"] in {"completed", "cancelled", "adjusted"}:
+            raise DomainValidationError("已经结束的计划不能再删除步骤。")
+
+        step = conn.execute(
+            "SELECT * FROM action_plan_steps WHERE id = ? AND plan_id = ?",
+            (step_id, plan_id),
+        ).fetchone()
+        if step is None:
+            raise NotFoundError("这一步不存在。")
+        if (
+            step["status"] != "pending"
+            or step["deadline_id"] is not None
+            or step["schedule_id"] is not None
+            or step["actual_seconds"] > 0
+            or step["pomodoro_count"] > 0
+            or step["interruption_count"] > 0
+        ):
+            raise DomainValidationError(
+                "这一步已有执行记录或关联事项，不能删除；可以编辑、暂停或跳过它。"
+            )
+        running = conn.execute(
+            "SELECT 1 FROM pomodoro_sessions WHERE action_step_id = ? AND status = 'running' LIMIT 1",
+            (step_id,),
+        ).fetchone()
+        if running:
+            raise DomainValidationError("这一步关联着正在进行的专注，请先结束专注。")
+
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM action_plan_steps WHERE plan_id = ?",
+            (plan_id,),
+        ).fetchone()["n"]
+        if count <= 1:
+            raise DomainValidationError(
+                "计划至少保留一个步骤；如果不再需要这份计划，可以结束计划或删除未确认的草稿。"
+            )
+
+        conn.execute(
+            "DELETE FROM action_plan_steps WHERE id = ? AND plan_id = ?",
+            (step_id, plan_id),
+        )
+        remaining = conn.execute(
+            "SELECT id FROM action_plan_steps WHERE plan_id = ? ORDER BY position, id",
+            (plan_id,),
+        ).fetchall()
+        for position, row in enumerate(remaining):
+            conn.execute(
+                "UPDATE action_plan_steps SET position = ?, updated_at = ? WHERE id = ?",
+                (position, now, row["id"]),
+            )
+        conn.execute(
+            "UPDATE action_plans SET updated_at = ? WHERE id = ?",
+            (now, plan_id),
+        )
+    return get_plan(plan_id)
+
+
+def cancel_plan(plan_id: int) -> dict:
+    """End a plan and settle its running pomodoros in one transaction."""
+    from app.services import pomodoro_service
+
+    now = utc_now()
+    stamp = to_utc_iso(now)
+    with get_connection() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        plan = conn.execute(
+            "SELECT id, status FROM action_plans WHERE id = ?", (plan_id,)
+        ).fetchone()
+        if plan is None:
+            raise NotFoundError("行动计划不存在。")
+        if plan["status"] in {"completed", "adjusted"}:
+            raise DomainValidationError("已经完成或结束的计划不需要再次结束。")
+
+        if plan["status"] != "cancelled":
+            # Change the plan state before touching its sessions. BEGIN IMMEDIATE
+            # prevents a concurrent start_pomodoro() from slipping into this gap.
+            conn.execute(
+                "UPDATE action_plans SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                (stamp, plan_id),
+            )
+            conn.execute(
+                """UPDATE action_plan_steps
+                   SET status = 'pending',
+                       interruption_count = interruption_count + 1,
+                       updated_at = ?
+                   WHERE plan_id = ? AND status = 'active'""",
+                (stamp, plan_id),
+            )
+
+        # Session, timeline, step totals and plan status commit or roll back together.
+        # Also repairs any orphaned running session if an earlier cancellation was partial.
+        pomodoro_service.cancel_running_for_plan(conn, plan_id, now)
+
+    return get_plan(plan_id)
 
 
 def confirm_plan(plan_id: int) -> dict:

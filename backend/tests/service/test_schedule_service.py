@@ -7,6 +7,7 @@ from app.services.schedule_service import (
     complete_schedule,
     create_schedule,
     list_schedule_for_date,
+    reopen_schedule,
     update_schedule,
 )
 
@@ -53,11 +54,12 @@ def test_list_schedule_for_date_excludes_other_days():
     assert other_day == []
 
 
-def test_update_schedule_only_when_pending():
+def test_update_schedule_remains_editable_after_completion():
     event = _make()
     complete_schedule(event["id"])
-    with pytest.raises(DomainValidationError):
-        update_schedule(event["id"], ScheduleUpdate(title="改名"))
+    updated = update_schedule(event["id"], ScheduleUpdate(title="完成后改名"))
+    assert updated["title"] == "完成后改名"
+    assert updated["completion_status"] == "completed"
 
 
 def test_update_schedule_changes_time():
@@ -85,3 +87,10 @@ def test_cancel_schedule_sets_status():
     event = _make()
     cancelled = cancel_schedule(event["id"])
     assert cancelled["completion_status"] == "cancelled"
+
+
+def test_reopen_schedule_restores_pending():
+    event = _make()
+    complete_schedule(event["id"])
+    reopened = reopen_schedule(event["id"])
+    assert reopened["completion_status"] == "pending"

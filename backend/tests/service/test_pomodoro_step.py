@@ -61,6 +61,8 @@ def _backdated_session(step_id: int, minutes: int) -> int:
 def test_a_pomodoro_can_be_bound_to_a_step(client):
     plan = _plan(client)
     step = plan["executable_steps"][0]
+    action_plan_service.confirm_plan(plan["id"])
+    action_step_service.start_step(plan["id"], step["id"])
 
     session = pomodoro_service.start_pomodoro(
         PomodoroStart(planned_minutes=25, action_step_id=step["id"])
