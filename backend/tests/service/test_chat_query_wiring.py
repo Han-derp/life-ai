@@ -114,6 +114,30 @@ def test_the_preview_matches_the_streaming_path(client, monkeypatch):
     assert chat_service.build_context_plan().system_prompt == streaming_system
 
 
+def test_streaming_chat_only_injects_authorized_companionship_impressions(
+    client, monkeypatch
+):
+    observation = _observation("曾经提到过写作任务安排")
+    authorized = memory_service.create_impression(
+        "写作任务适合拆成小步骤", [observation["id"]], confidence=0.9
+    )
+    unauthorized = memory_service.create_impression(
+        "写作任务应该全部留到最后", [observation["id"]], confidence=0.9
+    )
+    memory_service.set_impression_permission(
+        authorized["id"], "companionship", True
+    )
+    provider = _CaptureProvider()
+    monkeypatch.setattr(chat_service, "_provider", provider)
+
+    list(chat_service.stream_chat("写作任务应该怎么安排？"))
+
+    system_prompt = provider.seen[-1][0]["content"]
+    assert authorized["content"] in system_prompt
+    assert unauthorized["content"] not in system_prompt
+    assert chat_service.build_context_plan().system_prompt == system_prompt
+
+
 # ---------- 带图的消息不能把检索搞崩（用户实测 500） ----------
 
 PNG = (

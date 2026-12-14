@@ -17,12 +17,23 @@ def _observation(content: str = "她说下个月要考试") -> dict:
     )
 
 
-def _impression(observation_id: int, content: str, confidence: float) -> dict:
-    return memory_service.create_impression(
+def _impression(
+    observation_id: int,
+    content: str,
+    confidence: float,
+    *,
+    authorize: bool = True,
+) -> dict:
+    impression = memory_service.create_impression(
         content,
         [observation_id],
         confidence=confidence,
     )
+    if authorize:
+        memory_service.set_impression_permission(
+            impression["id"], "companionship", True
+        )
+    return impression
 
 
 def _memory_blocks() -> dict:
@@ -68,15 +79,58 @@ def test_low_confidence_impressions_stay_out_of_the_prompt():
     assert "memory:impressions" not in _memory_blocks()
 
 
-def test_disputed_impressions_must_say_so():
-    """不变量 6：判断可以标异议，但不能装作没有异议。"""
+def test_disputed_impressions_remain_stored_but_stay_out_of_chat_context():
+    """提出异议会撤销用途授权；印象仍保留在记忆管理中，但不再注入模型。"""
     observation = _observation()
     impression = _impression(observation["id"], "你最近压力很大", 0.8)
-    memory_service.set_impression_attitude(impression["id"], "disputed")
+    disputed = memory_service.set_impression_attitude(impression["id"], "disputed")
 
-    content = _memory_blocks()["memory:impressions"].content
+    assert "memory:impressions" not in _memory_blocks()
+    stored = memory_service.get_impression(impression["id"])
+    assert stored["status"] == "disputed"
+    assert disputed["usage_permissions"]["companionship"]["status"] == "revoked"
 
-    assert "异议" in content
+
+def test_ungranted_impressions_stay_out_of_chat_context():
+    observation = _observation()
+    impression = _impression(
+        observation["id"], "未经授权的判断", 0.9, authorize=False
+    )
+
+    assert "memory:impressions" not in _memory_blocks()
+    permission = memory_service.get_impression(impression["id"])["usage_permissions"]["companionship"]
+    assert permission["status"] == "not_granted"
+
+
+def test_planning_only_permission_does_not_authorize_companionship():
+    observation = _observation()
+    impression = _impression(
+        observation["id"], "只允许用于规划的判断", 0.9, authorize=False
+    )
+    memory_service.set_impression_permission(impression["id"], "planning", True)
+
+    assert "memory:impressions" not in _memory_blocks()
+
+
+def test_revoking_companionship_permission_removes_impression_from_next_context():
+    observation = _observation()
+    impression = _impression(observation["id"], "已撤销授权的判断", 0.9)
+    memory_service.set_impression_permission(impression["id"], "companionship", False)
+
+    assert "memory:impressions" not in _memory_blocks()
+
+
+def test_query_miss_falls_back_to_recent_authorized_impressions_only():
+    observation = _observation()
+    authorized = _impression(observation["id"], "用户偏好先列出步骤", 0.9)
+    unauthorized = _impression(
+        observation["id"], "用户不喜欢拆解步骤", 0.9, authorize=False
+    )
+
+    selected = assembler._pick_impressions("一个完全无关的检索问题")
+
+    assert [item["id"] for item in selected] == [authorized["id"]]
+    assert unauthorized["id"] not in [item["id"] for item in selected]
 
 
 def test_memory_blocks_are_marked_sensitive():

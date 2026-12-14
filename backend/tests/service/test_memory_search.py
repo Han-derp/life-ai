@@ -11,7 +11,10 @@
 查询用"相邻两字短语"匹配。下面第 2 条专门锁这个行为。
 """
 
+import pytest
+
 from app.ai.context import assembler
+from app.core.exceptions import DomainValidationError
 from app.core.time_utils import to_utc_iso, utc_now
 from app.database.connection import get_connection
 from app.schemas.memory import ObservationCreate
@@ -105,6 +108,98 @@ def test_an_empty_query_returns_nothing(client):
         "observations": [],
         "impressions": [],
     }
+
+
+def test_authorized_impression_search_filters_by_purpose_before_returning_rows(client):
+    observation = _observation("写作任务相关的一次事件")
+    companionship = memory_service.create_impression(
+        "写作任务适合分阶段推进", [observation["id"]], confidence=0.9
+    )
+    planning_only = memory_service.create_impression(
+        "写作任务需要预留规划时间", [observation["id"]], confidence=0.9
+    )
+    ungranted = memory_service.create_impression(
+        "写作任务容易拖到最后", [observation["id"]], confidence=0.9
+    )
+    memory_service.set_impression_permission(
+        companionship["id"], "companionship", True
+    )
+    memory_service.set_impression_permission(planning_only["id"], "planning", True)
+
+    found = memory_service.search_authorized_impressions(
+        "写作任务怎么安排", purpose="companionship", limit=8
+    )
+
+    assert [item["id"] for item in found] == [companionship["id"]]
+    assert planning_only["id"] not in [item["id"] for item in found]
+    assert ungranted["id"] not in [item["id"] for item in found]
+
+
+def test_authorized_impression_search_excludes_unsafe_current_generations(client):
+    from app.core.time_utils import to_utc_iso, utc_now
+    from app.database.connection import get_connection
+
+    observation = _observation("写作任务相关的一次事件")
+    allowed = memory_service.create_impression(
+        "写作任务适合分阶段推进", [observation["id"]], confidence=0.9
+    )
+    disputed = memory_service.create_impression(
+        "写作任务需要异议过滤", [observation["id"]], confidence=0.9
+    )
+    suspended = memory_service.create_impression(
+        "写作任务需要反例修订", [observation["id"]], confidence=0.9
+    )
+    excluded = memory_service.create_impression(
+        "写作任务已被排除", [observation["id"]], confidence=0.9
+    )
+    revised = memory_service.create_impression(
+        "写作任务旧版本判断", [observation["id"]], confidence=0.9
+    )
+    for item in (allowed, disputed, suspended, excluded, revised):
+        memory_service.set_impression_permission(
+            item["id"], "companionship", True
+        )
+    memory_service.set_impression_attitude(disputed["id"], "disputed")
+    for _ in range(memory_service.REVISION_THRESHOLD):
+        memory_service.record_counterexample(suspended["id"])
+    with get_connection() as conn:
+        conn.execute(
+            "UPDATE impressions SET excluded_at = ? WHERE id = ?",
+            (to_utc_iso(utc_now()), excluded["id"]),
+        )
+    memory_service.revise_impression(revised["id"], "写作任务新版本判断")
+
+    found = memory_service.search_authorized_impressions(
+        "写作任务", purpose="companionship", limit=20
+    )
+
+    assert [item["id"] for item in found] == [allowed["id"]]
+
+
+def test_authorized_impression_search_supports_single_token_like_fallback(client):
+    observation = _observation("一次关于写作的事件")
+    impression = memory_service.create_impression(
+        "写作任务容易拖延", [observation["id"]], confidence=0.9
+    )
+    memory_service.set_impression_permission(
+        impression["id"], "companionship", True
+    )
+
+    found = memory_service.search_authorized_impressions(
+        "拖", purpose="companionship"
+    )
+
+    assert [item["id"] for item in found] == [impression["id"]]
+
+
+def test_authorized_impression_search_rejects_unknown_purpose_and_bad_query(client):
+    with pytest.raises(DomainValidationError):
+        memory_service.search_authorized_impressions("考试", "chat")
+    assert (
+        memory_service.search_authorized_impressions(["考试"], "companionship")
+        == []
+    )
+    assert memory_service.search_authorized_impressions("   ", "companionship") == []
 
 
 # ---------- 索引的维护 ----------

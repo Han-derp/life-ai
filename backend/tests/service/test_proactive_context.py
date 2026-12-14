@@ -12,7 +12,8 @@
 import pytest
 
 from app.scheduler import clock
-from app.services import chat_service, context_exclusion_service
+from app.schemas.memory import ObservationCreate
+from app.services import chat_service, context_exclusion_service, memory_service
 from app.workflows import proactive
 
 
@@ -85,6 +86,29 @@ def test_proactive_does_not_spend_a_once_exclusion(client, provider):
     _send()
 
     assert "today:schedule" in context_exclusion_service.list_once_ids()
+
+
+def test_proactive_context_only_includes_authorized_companionship_impressions(
+    client, provider
+):
+    observation = memory_service.create_observation(
+        ObservationCreate(content="一次关于写作的事件", source_text="我提到写作安排")
+    )
+    authorized = memory_service.create_impression(
+        "写作任务适合拆成小步骤", [observation["id"]], confidence=0.9
+    )
+    unauthorized = memory_service.create_impression(
+        "写作任务应该全部留到最后", [observation["id"]], confidence=0.9
+    )
+    memory_service.set_impression_permission(
+        authorized["id"], "companionship", True
+    )
+
+    _send()
+
+    system_prompt = provider.seen[-1][0]["content"]
+    assert authorized["content"] in system_prompt
+    assert unauthorized["content"] not in system_prompt
 
 
 # ---------- ② 可分辨 ----------

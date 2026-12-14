@@ -21,11 +21,15 @@ def _an_impression() -> dict:
     observation = memory_service.create_observation(
         ObservationCreate(content="她说下个月要考试", source_text="我下个月要考试")
     )
-    return memory_service.create_impression(
+    impression = memory_service.create_impression(
         "压力大",
         [observation["id"]],
         confidence=0.8,
     )
+    memory_service.set_impression_permission(
+        impression["id"], "companionship", True
+    )
+    return impression
 
 
 # ---------- 面板上的说话人：读人格名，不写死 ----------

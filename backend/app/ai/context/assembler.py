@@ -33,8 +33,9 @@ from app.core.token_budget import estimate_tokens
 from app.services import context_exclusion_service
 from app.services.context_service import get_today_context
 from app.services.memory_service import (
-    list_impressions,
+    list_authorized_impressions,
     list_observations,
+    search_authorized_impressions,
     search_memories,
 )
 from app.services.persona_service import active_persona_name
@@ -176,16 +177,20 @@ MEMORY_MIN_CONFIDENCE = 0.4
 
 
 def _pick_impressions(query: str | None) -> list[dict]:
-    """给上下文挑判断：**有查询就按相关度，查不到再退回最近的**。
+    """只为陪伴场景挑选已获授权的 L3 判断。
 
-    退回那一步很重要：记忆是**短句**、查询是**长句**，lexical 检索经常
-    一个窗口都命中不了 —— 而"最近的判断"在那种情况下始终是有用的。
+    有查询时优先按相关度检索；没有命中足够置信度的授权印象时，
+    回退到最近的已授权印象。授权过滤由 memory_service 在数据库层完成。
     """
     if query:
-        found = search_memories(query, limit=MEMORY_IMPRESSION_LIMIT * 2)["impressions"]
-        if found:
+        found = search_authorized_impressions(
+            query,
+            purpose="companionship",
+            limit=MEMORY_IMPRESSION_LIMIT * 2,
+        )
+        if any(item["confidence"] >= MEMORY_MIN_CONFIDENCE for item in found):
             return found
-    return list_impressions(include_superseded=False)
+    return list_authorized_impressions("companionship")
 
 
 def _pick_observations(query: str | None) -> list[dict]:
@@ -200,30 +205,17 @@ def _pick_observations(query: str | None) -> list[dict]:
 
 
 def _render_impressions(query: str | None = None) -> str:
-    """她当前的判断（L3）。
+    """她当前获准用于陪伴的判断（L3）。
 
-    只放**当前代际**里置信度够的。有异议的必须带上"你不同意"——
-    不变量 6：判断可以标异议，但不能装作没有异议。
+    这里只接收 memory_service 已按 companionship 授权过滤的记录；
+    再按既有置信度门槛筛选。异议、撤销、暂停或未授权的印象不会进入这里。
     """
     lines: list[str] = []
     for impression in _pick_impressions(query):
-        # ⚠️ 这里**只能**排除 superseded，不要写成 `status != "active"`。
-        # `set_impression_attitude(disputed)` 会把 status 置成 "disputed"
-        # （memory_service.py 那一行 `status = "disputed" if ...`），
-        # 那样写会把"你有异议的判断"整个从 prompt 里抹掉——
-        # 而不变量 6 说的是：判断可以被标异议，**但不能被删**，
-        # 她必须看得见它，并且带着"你不同意"把它说出来。
-        if impression["status"] == "superseded":
-            continue
         if impression["confidence"] < MEMORY_MIN_CONFIDENCE:
             continue
 
-        note = ""
-        if impression["attitude"] == "disputed":
-            note = "（你对此有异议，别当成共识）"
-        elif impression["attitude"] == "agreed":
-            note = "（你认同过）"
-
+        note = "（你认同过）" if impression["attitude"] == "agreed" else ""
         lines.append(
             f"- {impression['content']}"
             f"（置信度 {impression['confidence']:.1f}，"

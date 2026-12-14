@@ -1057,7 +1057,7 @@ def list_impression_permission_history(impression_id: int) -> list[dict]:
 
 
 def list_authorized_impressions(purpose: str) -> list[dict]:
-    """P2 的统一安全入口：只返回当前明确获准且仍有效的印象。"""
+    """只返回当前明确获准且仍有效的 L3 印象，按最近创建顺序排列。"""
     if purpose not in IMPRESSION_PERMISSION_PURPOSES:
         raise DomainValidationError(f"不支持的印象用途：{purpose}")
     with get_connection() as conn:
@@ -1071,6 +1071,61 @@ def list_authorized_impressions(purpose: str) -> list[dict]:
             (purpose, REVISION_THRESHOLD),
         ).fetchall()
         return [_impression_dict(conn, row) for row in rows]
+
+
+def search_authorized_impressions(
+    query: str, purpose: str, limit: int = 8
+) -> list[dict]:
+    """按相关度检索指定用途**已授权且仍有效**的 L3 印象。
+
+    授权与有效性条件直接进入 SQL；不会先读取未授权印象再在调用方过滤。
+    中文短语沿用现有 FTS5 分词策略，单 token 查询沿用基表 LIKE 回退。
+    """
+    if purpose not in IMPRESSION_PERMISSION_PURPOSES:
+        raise DomainValidationError(f"不支持的印象用途：{purpose}")
+    if not isinstance(query, str):
+        return []
+
+    clean = query.strip()
+    if not clean:
+        return []
+
+    bounded_limit = max(1, min(int(limit), 500))
+    fetch = max(bounded_limit * 2, bounded_limit)
+    eligibility = """p.purpose = ? AND p.status = 'granted'
+        AND i.status = 'active' AND i.attitude != 'disputed'
+        AND i.excluded_at IS NULL AND i.counterexamples < ?"""
+
+    with get_connection() as conn:
+        match = _fts_query(clean)
+        if match is not None:
+            rows = conn.execute(
+                f"""SELECT memory_fts.row_id
+                    FROM memory_fts
+                    JOIN impressions AS i ON i.id = memory_fts.row_id
+                    JOIN impression_usage_permissions AS p
+                      ON p.impression_id = i.id
+                    WHERE memory_fts MATCH ?
+                      AND memory_fts.kind = 'impression'
+                      AND {eligibility}
+                    ORDER BY bm25(memory_fts)
+                    LIMIT ?""",
+                (match, purpose, REVISION_THRESHOLD, fetch),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                f"""SELECT i.id AS row_id
+                    FROM impressions AS i
+                    JOIN impression_usage_permissions AS p
+                      ON p.impression_id = i.id
+                    WHERE i.content LIKE ? AND {eligibility}
+                    ORDER BY i.id DESC
+                    LIMIT ?""",
+                (f"%{clean}%", purpose, REVISION_THRESHOLD, fetch),
+            ).fetchall()
+
+        impression_ids = [row["row_id"] for row in rows]
+        return _rows_by_ids(conn, "impressions", impression_ids)[:bounded_limit]
 
 
 def set_impression_attitude(impression_id: int, attitude: str) -> dict:

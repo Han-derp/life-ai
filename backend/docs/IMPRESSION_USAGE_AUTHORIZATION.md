@@ -48,10 +48,21 @@ The `ImpressionResponse` also includes `usage_permissions`.
 
 ## P2 integration contract
 
-Planning and companionship consumers must use:
+### Implemented in P2
 
-- `memory_service.list_authorized_impressions("planning")`
-- `memory_service.list_authorized_impressions("companionship")`
+The shared conversational context assembler now uses the `companionship` purpose:
 
-Do not read all impressions and reimplement permission checks in each consumer.
-This P1 patch provides the gate; it does not yet wire P2 prompt assembly to it.
+- With a user query, it calls `memory_service.search_authorized_impressions(query, purpose="companionship")`.
+- If no eligible, sufficiently confident result is found, it falls back to `memory_service.list_authorized_impressions("companionship")`.
+- Authorization, active-generation, dispute, exclusion, and counterexample-threshold filters are applied in the memory service query, before rows are returned to prompt assembly.
+- Both ordinary chat and proactive companion messages use the same assembler, so they share the same authorization boundary.
+
+L3 impressions without companionship permission are not injected into conversational prompts. Disputed, revoked, suspended, excluded, superseded, or revision-required impressions remain available to the memory-management/history features where applicable, but are not used in the companion context.
+
+### Explicitly out of scope for this P2
+
+- L2 observations retain their existing `search_memories()` / `list_observations()` context behavior. This P2 does not claim that L2 has purpose-specific authorization.
+- The `planning` permission remains available in the API and service layer, but action-plan AI is not wired to consume it in this change.
+- No database migration is required for P2.
+
+Do not read all impressions and reimplement permission checks in each consumer. Use the memory-service authorization gate.
